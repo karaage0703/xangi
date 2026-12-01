@@ -1102,7 +1102,7 @@ XANGI_WORKSPACE=/home/user/my-workspace
 
 ## Extension Integration
 
-Extension registration, lifecycle, and authentication belong to a xangi instance. Workspaces and agents under the same xangi use its shared extensions. When `XANGI_TOOL_SERVER` is present, `extension link / list / unlink` target the same parent xangi as `start / status`; they never read or write the calling workspace registry. Relative manifest paths are resolved against the caller's current directory. Connection or operation failures never fall back to a local registry.
+Extension registration, lifecycle, and authentication belong to a xangi instance. Workspaces and agents under the same xangi use its shared extensions. When `XANGI_TOOL_SERVER` is present, `extension link / list / unlink` target the same parent xangi as `start / status`; they never read or write the calling workspace registry. For dedicated Discord and Slack bots, the child process's tool server forwards extension commands, including registry, lifecycle, and API requests, to the parent process. Relative manifest paths are resolved against the caller's current directory. Connection or operation failures never fall back to a local registry.
 
 Without `XANGI_TOOL_SERVER`, shell `link / list / unlink` retain local registry access for offline setup. The path is selected from `XANGI_EXTENSIONS_FILE`, `DATA_DIR/extensions.json`, `WORKSPACE_PATH/.xangi/extensions.json`, then the OS default configuration location. Use the tool server supplied by the parent to manage a running instance. No existing registry or extension data needs moving. Extension startup continues to use the parent xangi's default workspace. Data scope, such as search roots or task storage, follows each extension's configuration; it does not automatically switch to the calling workspace.
 
@@ -1700,10 +1700,14 @@ Shared completion-display settings:
 ### Web Chat UI
 
 <p>
+  <img src="../images/chat-desktop.png" width="640" alt="Desktop Web Chat discussing a fictional notes app, with conversation history on the left and messages and composer on the right">
+</p>
+
+<p>
   <img src="../images/chat-mobile.png" width="320" alt="Mobile Web Chat discussing a fictional notes app in Japanese">
 </p>
 
-On mobile, use the bottom navigation to switch between features. Messages, history, and reply suggestions in this example are dummy data, not actual AI output. See also the [desktop screenshot](../../README.en.md) and [capture instructions](../readme-screenshots.md).
+These screenshots show the Web Chat UI with a fictional notes app discussion in Japanese. The messages, history, and reply suggestions are dummy data. On mobile, use the bottom navigation to switch between features. See the [capture instructions](../readme-screenshots.md) to reproduce the screenshots.
 
 Ordinary Web UI/API reads and mutations reject foreign Origin headers and do not advertise wildcard CORS. Clients that omit Origin, such as the CLI, continue to work. Extension device ingress retains cross-origin access under its separate Bearer authentication contract. Tool Server command execution and GitHub token issuance are restricted to loopback clients; do not expose these local-only APIs through an external proxy.
 

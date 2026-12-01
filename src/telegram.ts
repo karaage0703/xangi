@@ -726,22 +726,26 @@ export function buildPromptWithContext(
  */
 export function cleanMention(
   text: string,
-  botMention: string,
+  botMention: string | undefined,
   entities?: readonly TelegramMentionEntity[],
   botId?: number
 ): string {
-  const username = botMention.replace(/^@/, '');
+  const username = botMention?.replace(/^@/, '');
   if (entities) {
     const ranges = entities
       .flatMap((entity) => {
         const value = text.slice(entity.offset, entity.offset + entity.length);
-        if (entity.type === 'text_mention' && entity.user?.id === botId) {
+        if (entity.type === 'text_mention' && botId !== undefined && entity.user?.id === botId) {
           return [{ start: entity.offset, end: entity.offset + entity.length }];
         }
-        if (entity.type === 'mention' && value.toLowerCase() === `@${username.toLowerCase()}`) {
+        if (
+          username &&
+          entity.type === 'mention' &&
+          value.toLowerCase() === `@${username.toLowerCase()}`
+        ) {
           return [{ start: entity.offset, end: entity.offset + entity.length }];
         }
-        if (entity.type === 'bot_command') {
+        if (username && entity.type === 'bot_command') {
           const suffix = `@${username}`;
           if (value.toLowerCase().endsWith(suffix.toLowerCase())) {
             return [
@@ -761,6 +765,7 @@ export function cleanMention(
     }
     return cleaned.replace(/\s+/g, ' ').trim();
   }
+  if (!username) return text.trim();
   const regex = new RegExp(`(^|[^A-Za-z0-9_])@${escapeRegExp(username)}(?![A-Za-z0-9_])`, 'gi');
   return text.replace(regex, '$1').replace(/\s+/g, ' ').trim();
 }
@@ -789,28 +794,29 @@ function entityAddressedUsernames(
 
 export function hasBotMention(
   text: string,
-  username: string,
+  username: string | undefined,
   entities?: readonly TelegramMentionEntity[],
   botId?: number
 ): boolean {
   if (entities) {
-    const own = username.toLowerCase();
     return (
-      entityAddressedUsernames(text, entities).includes(own) ||
-      entities.some((entity) => entity.type === 'text_mention' && entity.user?.id === botId)
+      (!!username && entityAddressedUsernames(text, entities).includes(username.toLowerCase())) ||
+      (botId !== undefined &&
+        entities.some((entity) => entity.type === 'text_mention' && entity.user?.id === botId))
     );
   }
+  if (!username) return false;
   const regex = new RegExp(`(^|[^A-Za-z0-9_])@${escapeRegExp(username)}(?![A-Za-z0-9_])`, 'i');
   return regex.test(text);
 }
 
 export function hasOtherBotMention(
   text: string,
-  ownUsername: string,
+  ownUsername: string | undefined,
   entities?: readonly TelegramMentionEntity[],
   ownBotId?: number
 ): boolean {
-  const own = ownUsername.toLowerCase();
+  const own = ownUsername?.toLowerCase();
   if (
     entities?.some(
       (entity) =>
@@ -928,7 +934,7 @@ export function shouldProcessMessage(params: {
   from: { id: number; is_bot: boolean };
   chat: { id: number; type: string };
   text: string;
-  botInfo: { id: number; username: string };
+  botInfo: { id: number; username?: string };
   allowedUsers?: string[];
   allowedBots?: string[];
   allowedChats?: string[];
@@ -1364,7 +1370,8 @@ export async function startTelegramBot(opts: {
   registerTelegramSchedulerBridge({ scheduler, bot, config, agentRunner });
   const botInfo = await retryTelegramOperation('Bot API', () => bot.api.getMe());
   bot.botInfo = botInfo;
-  console.log(`[xangi-telegram] Ready! Logged in as @${botInfo.username} (${botInfo.id})`);
+  const botLabel = botInfo.username ? `@${botInfo.username} (${botInfo.id})` : String(botInfo.id);
+  console.log(`[xangi-telegram] Ready! Logged in as ${botLabel}`);
   console.log(`[xangi-telegram] Allowed group chats: ${tcfg.allowedChats?.join(', ') || '(all)'}`);
   console.log(
     `[xangi-telegram] Group auto-reply chats: ${tcfg.autoReplyChats?.join(', ') || '(none)'}`
@@ -1465,7 +1472,6 @@ export async function startTelegramBot(opts: {
     const contextKey = getTelegramContextKey(message);
 
     const isReplyToMe = message.reply_to_message?.from?.id === botInfo.id;
-    const botMention = `@${botInfo.username}`;
     const entities = (message.entities ?? message.caption_entities) as
       readonly TelegramMentionEntity[] | undefined;
     const isMentioned = hasBotMention(rawText, botInfo.username, entities, botInfo.id);
@@ -1541,7 +1547,7 @@ export async function startTelegramBot(opts: {
     }
 
     const cleanText = (
-      isMentioned ? cleanMention(rawText, botMention, entities, botInfo.id) : rawText
+      isMentioned ? cleanMention(rawText, botInfo.username, entities, botInfo.id) : rawText
     ).trim();
     const rawCmd = cleanText.toLowerCase();
 
@@ -2123,7 +2129,7 @@ export async function startTelegramBot(opts: {
     const entities = message.caption_entities as readonly TelegramMentionEntity[] | undefined;
     const isMentioned = hasBotMention(rawText, botInfo.username, entities, botInfo.id);
     const cleanText = (
-      isMentioned ? cleanMention(rawText, `@${botInfo.username}`, entities, botInfo.id) : rawText
+      isMentioned ? cleanMention(rawText, botInfo.username, entities, botInfo.id) : rawText
     ).trim();
     const command = parseTelegramControlCommand(cleanText, resetPatterns);
     if (!command) return false;

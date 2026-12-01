@@ -305,6 +305,25 @@ const OFFICIAL_EXTENSION_CATALOG: ReadonlyArray<DevelopmentExtensionCatalogEntry
     actionsAvailable: true,
     setupRepositoryUrl: 'https://github.com/karaage0703/xangi-location',
   },
+  {
+    id: 'xangi-context',
+    displayName: 'xangi-context',
+    description: 'トークン使用量・参考コスト・コンテキスト内訳を可視化します。',
+    permissions: [
+      '接続先xangiのセッション一覧と使用量を読み取り専用APIから取得',
+      '親xangiと個別接続のセッション台帳・使用量記録、および対象Codexセッションの実行記録を読み取り',
+      'workspaceの.xangi-contextに観測値・集計値と料金表を保存',
+      '画面からの依頼時に親xangiの既定エージェントへ公開料金・為替の調査を依頼',
+    ],
+    capabilities: ['xangi-context.read'],
+    installed: false,
+    running: false,
+    healthy: false,
+    uiAvailable: true,
+    statusKnown: true,
+    actionsAvailable: true,
+    setupRepositoryUrl: 'https://github.com/karaage0703/xangi-context',
+  },
 ];
 
 export interface ExtensionSetupRequest {

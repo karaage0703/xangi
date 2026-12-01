@@ -1120,7 +1120,7 @@ XANGI_WORKSPACE=/home/user/my-workspace
 
 ## Extension連携
 
-拡張の登録・起動・認証はxangiインスタンス単位です。同じxangi配下のworkspace・エージェントは共通の拡張を利用します。`XANGI_TOOL_SERVER`がある会話では、`extension link / list / unlink`も`start / status`等と同じ親xangiへ送られ、呼出し元workspaceのregistryは読み書きしません。相対manifest pathは呼出し元のカレントディレクトリから解決します。接続・操作に失敗してもローカルregistryへ切り替えません。
+拡張の登録・起動・認証はxangiインスタンス単位です。同じxangi配下のworkspace・エージェントは共通の拡張を利用します。`XANGI_TOOL_SERVER`がある会話では、`extension link / list / unlink`も`start / status`等と同じ親xangiへ送られ、呼出し元workspaceのregistryは読み書きしません。専用Discord・Slack Botでは、子プロセスのツールサーバーが拡張の登録・状態確認・API呼び出し等を親本体へ中継します。相対manifest pathは呼出し元のカレントディレクトリから解決します。接続・操作に失敗してもローカルregistryへ切り替えません。
 
 `XANGI_TOOL_SERVER`がないシェルの`link / list / unlink`は、従来どおりローカルregistryを扱うオフラインセットアップ用です。保存先は`XANGI_EXTENSIONS_FILE`、`DATA_DIR/extensions.json`、`WORKSPACE_PATH/.xangi/extensions.json`、OSの既定設定先の順で決まります。稼働中の親xangiの登録を変更する場合は、その親が渡すtool serverを使用してください。既存registryや拡張データの移動は不要です。拡張の起動時workspaceは親xangiの既定workspaceを維持します。searchの検索対象やtasksの保存先など、データの共有範囲は各拡張の仕様・設定に従い、呼出し元workspaceへ自動で切り替わりません。
 
@@ -1729,10 +1729,14 @@ Webから送信した通常会話・Discord/Slack連携会話も、同じ初回A
 ### WebチャットUI
 
 <p>
+  <img src="images/chat-desktop.png" width="640" alt="架空のノートアプリについて相談するWeb ChatのPC画面。左に会話一覧、右に会話と入力欄">
+</p>
+
+<p>
   <img src="images/chat-mobile.png" width="320" alt="架空のノートアプリについて相談するWeb Chatのモバイル画面">
 </p>
 
-モバイルでは画面下部のナビゲーションから機能を切り替えられます。画面例の会話・履歴・返信候補はすべてダミーデータで、実際のAI出力ではありません。[PCの画面例](../README.md)・[再撮影手順](readme-screenshots.md)も参照できます。
+架空のノートアプリの相談を使ったWeb Chatの実画面です。画面例の会話・履歴・返信候補はすべてダミーデータです。モバイルでは画面下部のナビゲーションから機能を切り替えられます。[再撮影手順](readme-screenshots.md)も参照できます。
 
 通常のWeb UI/APIは読取り・変更の両方で別Originからの要求を拒否し、ワイルドカードCORSを付けません。CLIなどOriginを送らないclientは利用できます。拡張device ingressだけは独立したBearer認証契約でcross-originを維持します。Tool Serverのcommand実行・GitHub token発行はloopback client専用で、これらのlocal専用APIを外部proxyで公開しないでください。
 

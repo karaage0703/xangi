@@ -236,6 +236,15 @@ describe('development extension catalog', () => {
         actionsAvailable: true,
         setupRepositoryUrl: 'https://github.com/karaage0703/xangi-location',
       }),
+      expect.objectContaining({
+        id: 'xangi-context',
+        displayName: 'xangi-context',
+        capabilities: ['xangi-context.read'],
+        installed: false,
+        uiAvailable: true,
+        actionsAvailable: true,
+        setupRepositoryUrl: 'https://github.com/karaage0703/xangi-context',
+      }),
     ]);
     expect(entries.every((entry) => !('version' in entry))).toBe(true);
     const readmes = await Promise.all([
@@ -248,18 +257,18 @@ describe('development extension catalog', () => {
     }
     expect([
       ...extensionIdsReservedForRepository(entries, 'https://github.com/karaage0703/xangi-search'),
-    ]).toEqual(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location']);
+    ]).toEqual(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
     expect([
       ...extensionIdsReservedForRepository(entries, 'https://github.com/example/other'),
-    ]).toEqual(['xangi-search', 'xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location']);
+    ]).toEqual(['xangi-search', 'xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
     expect([
       ...(await loadExtensionIdsReservedForRepository(
         'https://github.com/karaage0703/xangi-search'
       )),
-    ]).toEqual(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location']);
+    ]).toEqual(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
     expect([
       ...(await loadExtensionIdsReservedForRepository('https://github.com/example/other')),
-    ]).toEqual(['xangi-search', 'xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location']);
+    ]).toEqual(['xangi-search', 'xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
   });
 
   it('isolates an unsupported repository manifest and keeps the official catalog visible', async () => {
@@ -291,6 +300,7 @@ describe('development extension catalog', () => {
         expect.objectContaining({ id: 'xangi-feed' }),
         expect.objectContaining({ id: 'xangi-report' }),
         expect.objectContaining({ id: 'xangi-location' }),
+        expect.objectContaining({ id: 'xangi-context' }),
       ],
       issues: [
         expect.objectContaining({
@@ -333,6 +343,7 @@ describe('development extension catalog', () => {
         expect.objectContaining({ id: 'xangi-feed', statusKnown: false }),
         expect.objectContaining({ id: 'xangi-report', statusKnown: false }),
         expect.objectContaining({ id: 'xangi-location', statusKnown: false }),
+        expect.objectContaining({ id: 'xangi-context', statusKnown: false }),
       ],
       issues: expect.arrayContaining([
         expect.objectContaining({ code: 'source-store-invalid' }),
@@ -394,6 +405,7 @@ describe('development extension catalog', () => {
       expect.objectContaining({ id: 'xangi-feed', installed: false }),
       expect.objectContaining({ id: 'xangi-report', installed: false }),
       expect.objectContaining({ id: 'xangi-location', installed: false }),
+      expect.objectContaining({ id: 'xangi-context', installed: false }),
     ]);
     expect(result.issues).toEqual([expect.objectContaining({ code: 'manifest-invalid' })]);
   });
@@ -519,6 +531,7 @@ describe('development extension catalog', () => {
       expect.objectContaining({ id: 'xangi-feed', installed: false }),
       expect.objectContaining({ id: 'xangi-report', installed: false }),
       expect.objectContaining({ id: 'xangi-location', installed: false }),
+      expect.objectContaining({ id: 'xangi-context', installed: false }),
     ]);
     expect(result.extensions.some((entry) => entry.id === 'changed-id')).toBe(false);
     expect(result.issues).toEqual([
@@ -565,7 +578,7 @@ describe('development extension catalog', () => {
 
     await expect(
       loadExtensionIdsReservedForRepository('https://github.com/karaage0703/xangi-search')
-    ).resolves.toEqual(new Set(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location']));
+    ).resolves.toEqual(new Set(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']));
     await expect(
       loadExtensionIdsReservedForRepository('https://github.com/example/other')
     ).rejects.toThrow('invalid extension manifest');

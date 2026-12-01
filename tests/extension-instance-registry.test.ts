@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { fork, spawn } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -8,12 +8,14 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
-import { startToolServer, stopToolServer } from '../src/tool-server.js';
+import { executeParentExtensionTool, startToolServer, stopToolServer } from '../src/tool-server.js';
+import { attachParentExtensionToolHandler } from '../src/agent-connection-extensions.js';
 import { stopManagedExtensions } from '../src/extensions.js';
 import { executeExtensionRegistryCommand } from '../src/extension-registry-command.js';
 
@@ -37,11 +39,17 @@ describe('instance-owned extension registry across agent workspaces', () => {
       `#!/usr/bin/env node
 import http from 'node:http';
 const workspace = process.argv[process.argv.indexOf('--workspace') + 1];
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   if (req.headers.authorization !== 'Bearer ' + process.env.XANGI_EXTENSION_AUTH_TOKEN) {
     res.writeHead(401).end(); return;
   }
   res.setHeader('Content-Type', 'application/json');
+  if (req.method === 'POST') {
+    let content = '';
+    for await (const chunk of req) content += chunk.toString();
+    res.end(JSON.stringify({ workspace, content: JSON.parse(content) }));
+    return;
+  }
   res.end(JSON.stringify({ ok: true, workspace }));
 });
 server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({
@@ -178,6 +186,126 @@ process.stdin.on('end', () => server.close());
     );
     for (const workspace of [agentA, agentB])
       expect(existsSync(join(workspace, '.xangi'))).toBe(false);
+  }, 30000);
+
+  it('shares the parent registry and running extension through a dedicated connection', async () => {
+    const workerRegistry = join(root, 'connection-data', 'extensions.json');
+    const workerEntry = join(root, 'connection-worker.mjs');
+    const sourceFile = (name: string) => pathToFileURL(join(checkout, 'src', name)).href;
+    writeFileSync(
+      workerEntry,
+      `
+import { startToolServer, stopToolServer } from '${sourceFile('tool-server.ts')}';
+import { createParentExtensionToolClient } from '${sourceFile('agent-connection-extensions.ts')}';
+await startToolServer({ parentExtensionTool: createParentExtensionToolClient() });
+process.on('SIGTERM', () => {
+  stopToolServer();
+  process.exit(0);
+});
+process.send(process.env.XANGI_TOOL_SERVER);
+`
+    );
+    const worker = fork(workerEntry, [], {
+      execArgv: ['--import', import.meta.resolve('tsx')],
+      env: {
+        ...process.env,
+        DATA_DIR: dirname(workerRegistry),
+        XANGI_EXTENSIONS_FILE: workerRegistry,
+        XANGI_TOOL_SERVER_PORT: '',
+      },
+      silent: true,
+    });
+    const exited = once(worker, 'exit');
+    attachParentExtensionToolHandler(worker, executeParentExtensionTool, () => false);
+    try {
+      const workerUrl = await Promise.race([
+        once(worker, 'message').then(([url]) => String(url)),
+        exited.then(([code]) => {
+          throw new Error(`dedicated connection fixture exited with code ${code}`);
+        }),
+      ]);
+
+      expect(
+        await cli(agentA, ['extension', 'link', './xangi-extension.json'], workerUrl)
+      ).toMatchObject({ code: 0 });
+      expect((await cli(agentA, ['extension', 'list'])).stdout).toContain(manifestPath);
+      expect((await cli(agentB, ['extension', 'list'], workerUrl)).stdout).toContain(manifestPath);
+      expect(existsSync(workerRegistry)).toBe(false);
+
+      expect(await cli(agentA, ['extension', 'start', 'registry-demo'])).toMatchObject({ code: 0 });
+      const status = await cli(agentB, ['extension', 'status', 'registry-demo'], workerUrl);
+      expect(status.code, status.stderr).toBe(0);
+      expect(JSON.parse(status.stdout.split('\t')[1])).toMatchObject({
+        running: true,
+        workspace: hostWorkspace,
+      });
+
+      const response = await cli(
+        agentB,
+        [
+          'tool',
+          'extension_request',
+          '--id',
+          'registry-demo',
+          '--capability',
+          'demo.read',
+          '--path',
+          '/health',
+        ],
+        workerUrl
+      );
+      expect(response.code, response.stderr).toBe(0);
+      expect(JSON.parse(response.stdout)).toEqual({ ok: true, workspace: hostWorkspace });
+
+      const written = await cli(
+        agentB,
+        [
+          'tool',
+          'extension_request',
+          '--id',
+          'registry-demo',
+          '--capability',
+          'demo.read',
+          '--path',
+          '/reports',
+          '--method',
+          'POST',
+          '--body-json',
+          JSON.stringify({ content: '共有の図解' }),
+        ],
+        workerUrl
+      );
+      expect(written.code, written.stderr).toBe(0);
+      expect(JSON.parse(written.stdout)).toEqual({
+        workspace: hostWorkspace,
+        content: { content: '共有の図解' },
+      });
+
+      const unknown = await cli(agentB, ['extension', 'status', 'absent'], workerUrl);
+      expect(unknown).toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining('Unknown extension'),
+      });
+
+      expect(await cli(agentB, ['extension', 'stop', 'registry-demo'], workerUrl)).toMatchObject({
+        code: 0,
+      });
+      expect(await cli(agentB, ['extension', 'unlink', 'registry-demo'], workerUrl)).toMatchObject({
+        code: 0,
+      });
+      expect(JSON.parse(readFileSync(hostRegistry, 'utf8')).extensions).toEqual([]);
+
+      worker.disconnect();
+      const disconnected = await cli(agentB, ['extension', 'list'], workerUrl);
+      expect(disconnected).toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining('親本体に接続できません'),
+      });
+      expect(existsSync(workerRegistry)).toBe(false);
+    } finally {
+      worker.kill();
+      await exited;
+    }
   }, 30000);
 
   it('never falls back to an agent registry when the selected host rejects a request', async () => {

@@ -54,7 +54,10 @@ vi.mock('../src/web-chat.js', () => ({ startWebChat: vi.fn() }));
 vi.mock('../src/telegram.js', () => ({ startTelegramBot: vi.fn() }));
 vi.mock('../src/line.js', () => ({ startLineBot: state.startLine }));
 vi.mock('../src/github-auth.js', () => ({ initGitHubAuth: state.github }));
-vi.mock('../src/tool-server.js', () => ({ startToolServer: state.startTools }));
+vi.mock('../src/tool-server.js', () => ({
+  executeParentExtensionTool: vi.fn(),
+  startToolServer: state.startTools,
+}));
 vi.mock('../src/event-trigger.js', () => ({
   EventTrigger: class {},
   loadTriggerConfig: () => ({}),

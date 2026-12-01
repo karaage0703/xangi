@@ -11,10 +11,8 @@
 xangi is an AI assistant that connects Claude Code, Codex, OpenCode, Cursor CLI, Grok CLI, Antigravity CLI, GitHub Copilot CLI, or a Local LLM to Discord, Slack, Telegram, Web Chat, and LINE. Discord is recommended, but xangi can also run with only a browser.
 
 <p>
-  <img src="docs/images/chat-desktop.png" width="640" alt="Desktop Web Chat discussing a fictional notes app, with conversation history on the left and messages and composer on the right">
+  <img src="docs/images/xangi-cover.png" width="640" alt="xangi cover with a blue x mark and a Web Chat illustration">
 </p>
-
-Real Web Chat UI with a fictional notes app discussion (in Japanese). Messages, history, and reply suggestions are dummy data, not actual AI output. See the [usage guide](docs/en/usage.md#web-chat-ui) for the mobile screenshot and the [capture instructions](docs/readme-screenshots.md) to reproduce these screenshots.
 
 ## Key features
 
@@ -167,6 +165,7 @@ Use Settings in the Web UI for every runtime control and the common non-secret s
 - [xangi-feed](https://github.com/karaage0703/xangi-feed) - A feed reader for RSS, blogs, papers, podcasts, and YouTube, with article discussions through xangi
 - [xangi-report](https://github.com/karaage0703/xangi-report) - Save and organize HTML reports created in AI conversations, and read them on desktop or mobile
 - [xangi-location](https://github.com/karaage0703/xangi-location) - Look up your latest OwnTracks location in xangi, including its timestamp and accuracy
+- [xangi-context](https://github.com/karaage0703/xangi-context) - Visualize token usage, estimated costs, and the context breakdown
 
 ## Related projects
 
