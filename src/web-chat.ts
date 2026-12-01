@@ -76,7 +76,7 @@ import {
   ConversationError,
   DeliveryUnavailable,
 } from './conversation-service.js';
-import { conversationBusy } from './conversation-locks.js';
+import { conversationBusy, subscribeConversationReservations } from './conversation-locks.js';
 import { resolveRunningSession } from './running-session-context.js';
 import { createLinkedConversation, forgetLinkedConversation } from './conversation-creation.js';
 import { newSessionWorkspaceId } from './session-workspace.js';
@@ -1578,6 +1578,7 @@ ${delegatedTeam.prompt}`
     });
   };
   const unsubscribeSessionChanges = subscribeSessionChanges(invalidateSessionSnapshots);
+  const unsubscribeReservations = subscribeConversationReservations(invalidateSessionSnapshots);
   const unsubscribeConnectionMonitor = agentConnectionMonitor.subscribe(invalidateSessionSnapshots);
 
   const conversationService = uiEnabled
@@ -5467,6 +5468,7 @@ ${delegatedTeam.prompt}`
   server.on('close', unsubscribeIndexActivity);
   server.on('close', () => transcriptWatcher?.close());
   server.on('close', unsubscribeSessionChanges);
+  server.on('close', unsubscribeReservations);
   server.on('close', unsubscribeConnectionMonitor);
   server.on('close', () => {
     if (sessionSnapshotRefresh) clearImmediate(sessionSnapshotRefresh);

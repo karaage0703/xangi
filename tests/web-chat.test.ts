@@ -46,6 +46,7 @@ import { basename, join } from 'path';
 import { createHash } from 'crypto';
 import { createServer, type Server } from 'http';
 import { startWebChat } from '../src/web-chat.js';
+import { reserveConversation } from '../src/conversation-locks.js';
 import { DeliveryUnavailable } from '../src/conversation-service.js';
 import { WEB_SCHEDULE_NEW_SESSION_ID } from '../src/web-schedules.js';
 import { registerDiscordSchedulerBridge } from '../src/discord/scheduler-bridge.js';
@@ -4472,6 +4473,15 @@ describe('web-chat HTTP API', () => {
           actionsAvailable: true,
           setupRepositoryUrl: 'https://github.com/karaage0703/xangi-location',
         }),
+        expect.objectContaining({
+          id: 'xangi-context',
+          displayName: 'xangi-context',
+          capabilities: ['xangi-context.read'],
+          installed: false,
+          uiAvailable: true,
+          actionsAvailable: true,
+          setupRepositoryUrl: 'https://github.com/karaage0703/xangi-context',
+        }),
       ],
       issues: [],
     });
@@ -4528,6 +4538,7 @@ describe('web-chat HTTP API', () => {
         expect.objectContaining({ id: 'xangi-feed' }),
         expect.objectContaining({ id: 'xangi-report' }),
         expect.objectContaining({ id: 'xangi-location' }),
+        expect.objectContaining({ id: 'xangi-context' }),
       ],
       issues: [expect.objectContaining({ code: 'manifest-invalid' })],
     });
@@ -7078,6 +7089,44 @@ process.stdin.on('end', () => process.exit(0));
         expect(changes.removed).toEqual([ids[0]]);
       }
     } finally {
+      abort.abort();
+    }
+  });
+
+  it('streams a completed Discord turn becoming idle when reply delivery releases the reservation', async () => {
+    const key = 'discord-reply-delivery';
+    const id = createSession(key, { platform: 'discord' });
+    const release = reserveConversation(key)!;
+    const activity = {
+      threadId: `discord:${key}`,
+      turnId: 'completed-turn',
+      platform: 'discord' as const,
+    };
+    startActivity(activity);
+    completeActivity(activity);
+    const abort = new AbortController();
+    try {
+      const response = await fetch(`${baseUrl}/api/sessions/stream?mode=changes`, {
+        signal: abort.signal,
+      });
+      const reader = response.body!.getReader();
+      const initial = await readStreamUntil(reader, (text) => text.includes('\n\n'));
+      expect(JSON.parse(initial.split('data: ')[1].split('\n')[0]).sessions).toEqual([
+        expect.objectContaining({
+          id,
+          isActive: true,
+          activity: expect.objectContaining({ state: 'complete' }),
+        }),
+      ]);
+
+      release();
+      const frame = await readStreamUntil(reader, (text) => text.includes('\n\n'));
+      expect(frame).toContain('event: session_changes');
+      expect(JSON.parse(frame.split('data: ')[1].split('\n')[0]).upsert).toEqual([
+        expect.objectContaining({ id, isActive: false, lifecycle: 'open' }),
+      ]);
+    } finally {
+      release();
       abort.abort();
     }
   });

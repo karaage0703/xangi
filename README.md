@@ -11,10 +11,8 @@
 Claude Code、Codex、OpenCode、Cursor CLI、Grok CLI、Antigravity CLI、GitHub Copilot CLI、Local LLMを、Discord、Slack、Telegram、Web Chat、LINEから使えるAIアシスタントです。Discordを推奨しますが、ブラウザだけでも利用できます。
 
 <p>
-  <img src="docs/images/chat-desktop.png" width="640" alt="架空のノートアプリについて相談するWeb ChatのPC画面。左に会話一覧、右に会話と入力欄">
+  <img src="docs/images/xangi-cover.png" width="640" alt="xangiのカバー画像。青いxマークとWeb Chatのイラスト">
 </p>
-
-架空のノートアプリの相談を使ったWeb Chatの実画面です。会話・履歴・返信候補はすべてダミーデータで、実際のAI出力ではありません。モバイルの画面例は[使い方ガイド](docs/usage.md#webチャットui)、再撮影は[撮影手順](docs/readme-screenshots.md)をご覧ください。
 
 ## 主な機能
 
@@ -167,6 +165,7 @@ Web UIの「設定」では全ランタイム設定と日常運用向けの起�
 - [xangi-feed](https://github.com/karaage0703/xangi-feed) - RSS・ブログ・論文・Podcast・YouTubeをまとめて読み、記事についてxangiと話せるフィードリーダー
 - [xangi-report](https://github.com/karaage0703/xangi-report) - AIとの会話で作ったHTMLレポートを保存・整理し、PCやスマホで閲覧
 - [xangi-location](https://github.com/karaage0703/xangi-location) - OwnTracksから本人の最新位置を受信し、取得時刻と精度とともにxangiから参照
+- [xangi-context](https://github.com/karaage0703/xangi-context) - トークン使用量・参考コスト・コンテキスト内訳を可視化
 
 ## 関連プロジェクト
 

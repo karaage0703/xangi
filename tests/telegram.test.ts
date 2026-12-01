@@ -688,6 +688,17 @@ describe('cleanMention', () => {
 });
 
 describe('hasBotMention', () => {
+  it('routes and cleans ID-based mentions when getMe has no username', () => {
+    const text = 'xangi hello';
+    const entities = [{ type: 'text_mention', offset: 0, length: 5, user: { id: 100 } }];
+
+    expect(hasBotMention(text, undefined, entities, 100)).toBe(true);
+    expect(hasBotMention(text, undefined, entities, 101)).toBe(false);
+    expect(cleanMention(text, undefined, entities, 100)).toBe('hello');
+    expect(hasBotMention('plain @ text', undefined)).toBe(false);
+    expect(hasOtherBotMention('@other_bot hello', undefined)).toBe(true);
+  });
+
   it('matches Telegram usernames case-insensitively', () => {
     expect(hasBotMention('@XANGI_BOT hello', 'xangi_bot')).toBe(true);
     expect(hasBotMention('hello', 'xangi_bot')).toBe(false);

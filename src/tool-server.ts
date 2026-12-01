@@ -48,6 +48,7 @@ import { finalizeDevelopmentExtensionUninstall } from './extension-catalog.js';
 import { executeProgressCardCommand } from './progress-card-command.js';
 import { RemoteWorkerGateway, executeRemoteWorkerCommand } from './remote-worker/gateway.js';
 import { interChatToolCmd } from './cli/inter-chat-cmd.js';
+import { isExtensionTool, type ExtensionToolHandler } from './agent-connection-extensions.js';
 
 let server: Server | null = null;
 let eventTrigger: EventTrigger | null = null;
@@ -369,6 +370,20 @@ export function acceptsLocalToolRequest(req: import('node:http').IncomingMessage
   );
 }
 
+export const executeParentExtensionTool: ExtensionToolHandler = async (command, flags) => {
+  if (!isExtensionTool(command)) throw new ValidationError('Unknown extension command');
+  return withPrivateDiagnostics(true, async () => {
+    const filter = secretFilterFromEnv();
+    try {
+      return filter.redactForAI(await executeCommand(command, flags));
+    } catch (error) {
+      if (!(error instanceof Error)) throw new Error('Extension tool failed');
+      const message = filter.redact(error.message);
+      throw error instanceof ValidationError ? new ValidationError(message) : new Error(message);
+    }
+  });
+};
+
 export function startToolServer(options?: {
   eventTrigger?: EventTrigger | null;
   backendResolver?: BackendResolver | null;
@@ -379,6 +394,7 @@ export function startToolServer(options?: {
   webStatusCommand?: typeof webStatusCmd;
   extensionUpdateCommand?: typeof updateExtension;
   extensionUninstallCommand?: typeof finalizeDevelopmentExtensionUninstall;
+  parentExtensionTool?: ExtensionToolHandler;
 }): Promise<void> {
   eventTrigger = options?.eventTrigger ?? null;
   backendResolver = options?.backendResolver ?? null;
@@ -495,7 +511,9 @@ export function startToolServer(options?: {
             `[tool-server] ${secretFilterFromEnv().redact(command)} ${JSON.stringify(secretFilterFromEnv().redactValue(flags || {}))}`
           );
         const result = await withPrivateDiagnostics(secret, () =>
-          executeCommand(command, flags || {}, context)
+          options?.parentExtensionTool && isExtensionTool(command)
+            ? options.parentExtensionTool(command, flags || {})
+            : executeCommand(command, flags || {}, context)
         );
 
         res.writeHead(200);

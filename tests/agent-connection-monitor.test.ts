@@ -8,7 +8,14 @@ import {
   createConnectionMonitorPublisher,
   installAgentConnectionMonitorWorker,
 } from '../src/agent-connection-monitor.js';
-import { startActivity, updateActivityTool, clearActivities } from '../src/activity-store.js';
+import {
+  startActivity,
+  updateActivityTool,
+  completeActivity,
+  clearActivities,
+  getActivity,
+} from '../src/activity-store.js';
+import { conversationBusy, reserveConversation } from '../src/conversation-locks.js';
 
 const row = (id = 'same') => ({
   id,
@@ -136,7 +143,7 @@ it('coalesces updates, excludes secret sessions, and sends the latest state afte
   expect(messages).toHaveLength(2);
 });
 
-it('publishes on actual activity changes and releases observers on shutdown', async () => {
+it('publishes activity and reservation changes and releases observers on shutdown', async () => {
   const send = Object.getOwnPropertyDescriptor(process, 'send');
   const connected = Object.getOwnPropertyDescriptor(process, 'connected');
   const messages: unknown[] = [];
@@ -148,18 +155,41 @@ it('publishes on actual activity changes and releases observers on shutdown', as
       done();
     },
   });
-  const stop = installAgentConnectionMonitorWorker(() => [row()]);
+  const context = { threadId: 'discord:channel', turnId: 'turn', platform: 'discord' as const };
+  const release = reserveConversation('channel')!;
+  const stop = installAgentConnectionMonitorWorker(() => {
+    const activity = getActivity(context.threadId);
+    return [
+      { ...row(), isActive: activity?.active === true || conversationBusy('channel'), activity },
+    ];
+  });
   try {
     await vi.waitFor(() => expect(messages).toHaveLength(1));
-    const context = { threadId: 'discord:channel', turnId: 'turn', platform: 'discord' as const };
     startActivity(context);
     updateActivityTool(context, 'exec_command', { cmd: 'run tests' });
     await vi.waitFor(() => expect(messages).toHaveLength(2));
+    completeActivity(context);
+    await vi.waitFor(() =>
+      expect(messages.at(-1)).toMatchObject({
+        sessions: [{ isActive: true, activity: { state: 'complete', active: false } }],
+      })
+    );
+
+    release();
+    await vi.waitFor(() =>
+      expect(messages.at(-1)).toMatchObject({
+        sessions: [{ isActive: false, activity: { state: 'complete', active: false } }],
+      })
+    );
+
     stop();
     updateActivityTool(context, 'exec_command', { cmd: 'after shutdown' });
+    const releaseAfterShutdown = reserveConversation('channel')!;
+    releaseAfterShutdown();
     await new Promise((resolve) => setTimeout(resolve, 180));
-    expect(messages).toHaveLength(2);
+    expect(messages).toHaveLength(4);
   } finally {
+    release();
     stop();
     if (send) Object.defineProperty(process, 'send', send);
     else Reflect.deleteProperty(process, 'send');

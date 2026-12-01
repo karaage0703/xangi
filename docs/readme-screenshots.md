@@ -1,8 +1,8 @@
 # Web Chatのスクリーンショット / Web Chat screenshots
 
-日英READMEのPC画像と使い方ガイドのモバイル画像は、実際のWeb Chatに架空の会話・履歴・返信候補を渡して撮影しています。AIの実行結果ではありません。
+日英の使い方ガイドに掲載するPC・モバイル画像は、実際のWeb Chatに架空の会話・履歴・返信候補を渡して撮影しています。
 
-The desktop images in the Japanese and English READMEs and the mobile images in the usage guides use the real Web Chat UI with fictional messages, conversation history, and reply suggestions. They are not actual AI output.
+The desktop and mobile screenshots in the Japanese and English usage guides use the Web Chat UI with fictional messages, conversation history, and reply suggestions.
 
 ## 再撮影 / Capture
 
@@ -23,7 +23,7 @@ The default Chromium path is `/snap/bin/chromium`. Override it if necessary:
 XANGI_TEST_CHROMIUM=/path/to/chromium node scripts/readme-screenshots.mjs
 ```
 
-- `docs/images/chat-desktop.png`: 1440 × 960 px（READMEでは幅640で表示 / displayed at width 640 in the READMEs）
+- `docs/images/chat-desktop.png`（1440 × 960 px、使い方ガイドでは幅640で表示 / displayed at width 640 in the usage guides）
 - `docs/images/chat-mobile.png`: 390 × 844 px（Chromiumのモバイル表示 / Chromium mobile emulation）
 
 スクリプトはloopbackの一時Viteサーバーと使い捨てブラウザプロファイルを使います。APIはメモリ内のダミー応答で、xangi本体・AI・外部サービスを起動・接続しません。日時・テーマは固定し、外部リクエストは遮断します。未知のAPI呼び出し、ブラウザ例外、画面幅のはみ出しを検出すると失敗します。終了時に一時サーバー・ブラウザを停止し、プロファイルを削除します。

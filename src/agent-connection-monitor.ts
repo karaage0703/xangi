@@ -1,6 +1,7 @@
 import { connectionSessionId } from './connection-session-id.js';
 export { connectionSessionId } from './connection-session-id.js';
 import { subscribeActivity } from './activity-store.js';
+import { subscribeConversationReservations } from './conversation-locks.js';
 import { subscribeSessionChanges } from './sessions.js';
 import { isSecretSession } from './secret.js';
 
@@ -252,10 +253,12 @@ export function installAgentConnectionMonitorWorker(snapshot: () => Row[]): () =
   });
   const unsubscribeSessions = subscribeSessionChanges(publisher.request);
   const unsubscribeActivity = subscribeActivity(publisher.request);
+  const unsubscribeReservations = subscribeConversationReservations(publisher.request);
   publisher.request();
   return () => {
     publisher.stop();
     unsubscribeSessions();
     unsubscribeActivity();
+    unsubscribeReservations();
   };
 }

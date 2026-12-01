@@ -1,3 +1,4 @@
+import { createParentExtensionToolClient } from './agent-connection-extensions.js';
 import { installDedicatedAgentSettingsReceiver } from './agent-connection-settings.js';
 import { discoverBackendModels } from './backend-models.js';
 import { installDedicatedDiscordWorkWorker } from './agent-connection-work.js';
@@ -254,12 +255,6 @@ async function main() {
     });
   }
 
-  const connectionRuntimes = new AgentConnectionRuntimes(dataDir, workdir, workspaceRegistry, {
-    runtimeSettings: { config, resolver, modelDiscovery: discoverBackendModels, agentRunner },
-  });
-  const connectionStartup = connectionWorker ? undefined : connectionRuntimes.start(connections);
-  if (connectionStartup) platformStartupTasks.push(connectionStartup);
-
   if (connectionWorker && config.discord.enabled) installDedicatedAgentSettingsReceiver();
 
   // Telegram Bot 起動。一時的な接続失敗は startTelegramBot 内で再試行する。
@@ -284,7 +279,7 @@ async function main() {
 
   // ツールサーバー起動（Claude Codeからcurlで叩くAPI）
   // イベントトリガー（POST /api/trigger）は scheduler の agentRunner 経路を再利用
-  const { startToolServer } = await import('./tool-server.js');
+  const { executeParentExtensionTool, startToolServer } = await import('./tool-server.js');
   const { EventTrigger, loadTriggerConfig } = await import('./event-trigger.js');
   await startToolServer({
     eventTrigger: new EventTrigger(loadTriggerConfig(), scheduler, { dataDir }),
@@ -292,7 +287,15 @@ async function main() {
     config,
     agentRunner,
     scheduler,
+    parentExtensionTool: connectionWorker ? createParentExtensionToolClient() : undefined,
   });
+
+  const connectionRuntimes = new AgentConnectionRuntimes(dataDir, workdir, workspaceRegistry, {
+    extensionTool: executeParentExtensionTool,
+    runtimeSettings: { config, resolver, modelDiscovery: discoverBackendModels, agentRunner },
+  });
+  const connectionStartup = connectionWorker ? undefined : connectionRuntimes.start(connections);
+  if (connectionStartup) platformStartupTasks.push(connectionStartup);
 
   // LINEはtool-serverの待ち受けとGitHub認証の準備後に受付を開始する。
   // 起動直後の発言でも、常駐プロセスへ接続先と認証用の環境を渡す。
