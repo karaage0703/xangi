@@ -1643,8 +1643,13 @@ describe('AntigravityRunner', () => {
           );
           expect(onComplete).toHaveBeenCalledExactlyOnceWith(answer);
         }
-        const { logPrompt } = await import('../src/transcript-logger.js');
+        const { logPrompt, logResponse } = await import('../src/transcript-logger.js');
         expect(logPrompt).toHaveBeenCalledOnce();
+        expect(logResponse).toHaveBeenCalledExactlyOnceWith(
+          tmpdir(),
+          'app-session',
+          expect.objectContaining(answer as { result: string; sessionId: string })
+        );
         expect(await getProcesses()).toHaveLength(2);
       }
     );

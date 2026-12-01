@@ -143,10 +143,6 @@ function preTurnMissingConversation(
   }
 }
 
-function withConversationRestartNotice(result: RunResult): RunResult {
-  return { ...result, result: CONVERSATION_RESTART_NOTICE + result.result };
-}
-
 function hasFinishedReason(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
 }
@@ -179,6 +175,7 @@ interface AntigravityOutputError extends Error {
 
 interface AntigravityAttemptOptions {
   recordPrompt?: boolean;
+  conversationRestarted?: boolean;
 }
 
 class AntigravityConversationError extends Error {
@@ -542,9 +539,10 @@ export class AntigravityRunner extends CliRunnerBase {
     } catch (error) {
       const freshOptions = this.freshConversationOptions(error, options);
       if (freshOptions) {
-        return withConversationRestartNotice(
-          await this.runOnce(prompt, freshOptions, { recordPrompt: false })
-        );
+        return this.runOnce(prompt, freshOptions, {
+          recordPrompt: false,
+          conversationRestarted: true,
+        });
       }
       const conversationId = this.getWorkspaceWriteRecoveryConversationId(error, options);
       if (!conversationId) throw error;
@@ -631,6 +629,9 @@ export class AntigravityRunner extends CliRunnerBase {
       options?.sessionId
     );
 
+    if (attemptOptions.conversationRestarted) {
+      result.result = CONVERSATION_RESTART_NOTICE + result.result;
+    }
     this.logResponseTranscript(result, options);
 
     return result;
@@ -650,23 +651,11 @@ export class AntigravityRunner extends CliRunnerBase {
     } catch (error) {
       const freshOptions = this.freshConversationOptions(error, options);
       if (freshOptions) {
-        let firstText = true;
         try {
-          const result = await this.runStreamOnce(
-            prompt,
-            {
-              ...callbacks,
-              onText: (chunk, fullText) => {
-                const text = firstText ? CONVERSATION_RESTART_NOTICE + chunk : chunk;
-                firstText = false;
-                callbacks.onText?.(text, CONVERSATION_RESTART_NOTICE + fullText);
-              },
-              onComplete: (result) => callbacks.onComplete?.(withConversationRestartNotice(result)),
-            },
-            freshOptions,
-            { recordPrompt: false }
-          );
-          return withConversationRestartNotice(result);
+          return await this.runStreamOnce(prompt, callbacks, freshOptions, {
+            recordPrompt: false,
+            conversationRestarted: true,
+          });
         } catch (retryError) {
           return notifyFailure(retryError);
         }
@@ -730,14 +719,31 @@ export class AntigravityRunner extends CliRunnerBase {
       this.logResponseTranscript(result, options);
     };
 
+    let firstText = true;
+    const streamCallbacks: StreamCallbacks = attemptOptions.conversationRestarted
+      ? {
+          ...callbacks,
+          onText: (chunk, fullText) => {
+            const text = firstText ? CONVERSATION_RESTART_NOTICE + chunk : chunk;
+            firstText = false;
+            callbacks.onText?.(text, CONVERSATION_RESTART_NOTICE + fullText);
+          },
+        }
+      : callbacks;
+
     try {
       return await this.executeStreamCore(
         await this.buildArgs(fullPrompt, options, 'stream-json'),
-        callbacks,
+        streamCallbacks,
         {
           channelId: options?.channelId,
           notifyOnError: false,
-          onComplete,
+          onComplete: (result) => {
+            if (attemptOptions.conversationRestarted) {
+              result.result = CONVERSATION_RESTART_NOTICE + result.result;
+            }
+            onComplete(result);
+          },
         }
       );
     } catch (error) {
