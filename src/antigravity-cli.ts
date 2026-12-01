@@ -113,6 +113,39 @@ type SlashCommandCapabilityProbeResult = 'supported' | 'unsupported' | 'unknown'
 const CAPABILITY_PROBE_TIMEOUT_MS = 5_000;
 const PRINT_TIMEOUT_NOTICE =
   '時間上限に達したため、この回答は未完了です。続きが必要な場合は同じ会話で依頼してください。';
+const CONVERSATION_RESTART_NOTICE = '以前の会話が見つからないため、新しい会話で続けました。\n\n';
+
+class AntigravityMissingConversationError extends AntigravityTurnError {}
+
+function preTurnMissingConversation(
+  response: AntigravityJsonResponse | null | undefined,
+  cause: unknown
+): AntigravityMissingConversationError | undefined {
+  // Agy 1.5.20+ rejects an unknown conversation before starting the turn.
+  if (
+    response?.status !== 'ERROR' ||
+    response.finished_reason !== 'error' ||
+    response.num_turns !== 0 ||
+    response.response !== '' ||
+    !response.usage ||
+    response.usage.input_tokens !== 0 ||
+    response.usage.output_tokens !== 0 ||
+    response.usage.total_tokens !== 0 ||
+    !Object.values(response.usage).every((count) => count === 0)
+  )
+    return;
+
+  const id = response.conversation_id;
+  const detail = typeof response.error === 'string' ? response.error : response.error?.message;
+  if (typeof id !== 'string' || !id || typeof detail !== 'string') return;
+  if (detail.trim().replace(/^error:\s*/i, '') === `conversation "${id}" not found`) {
+    return new AntigravityMissingConversationError('error', detail, id, { cause });
+  }
+}
+
+function withConversationRestartNotice(result: RunResult): RunResult {
+  return { ...result, result: CONVERSATION_RESTART_NOTICE + result.result };
+}
 
 function hasFinishedReason(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
@@ -452,7 +485,9 @@ export class AntigravityRunner extends CliRunnerBase {
     } catch (error) {
       stderrDiagnostic ??= parseAntigravityStderrError(stderr);
       const response = this.parseResponse(stdoutOnError);
-      const terminated = this.finishedReasonError(response ?? {}, stderrDiagnostic, error);
+      const terminated =
+        preTurnMissingConversation(response, error) ??
+        this.finishedReasonError(response ?? {}, stderrDiagnostic, error);
       const outputError = (terminated ?? error) as AntigravityOutputError;
       outputError.antigravityStderr = stderr;
       if (outputError instanceof AntigravityTimeoutError) {
@@ -505,6 +540,12 @@ export class AntigravityRunner extends CliRunnerBase {
     try {
       return await this.runOnce(prompt, options);
     } catch (error) {
+      const freshOptions = this.freshConversationOptions(error, options);
+      if (freshOptions) {
+        return withConversationRestartNotice(
+          await this.runOnce(prompt, freshOptions, { recordPrompt: false })
+        );
+      }
       const conversationId = this.getWorkspaceWriteRecoveryConversationId(error, options);
       if (!conversationId) throw error;
 
@@ -600,9 +641,36 @@ export class AntigravityRunner extends CliRunnerBase {
     callbacks: StreamCallbacks,
     options?: RunOptions
   ): Promise<RunResult> {
+    const notifyFailure = (error: unknown): never => {
+      callbacks.onError?.(error instanceof Error ? error : new Error(String(error)));
+      throw error;
+    };
     try {
       return await this.runStreamOnce(prompt, callbacks, options);
     } catch (error) {
+      const freshOptions = this.freshConversationOptions(error, options);
+      if (freshOptions) {
+        let firstText = true;
+        try {
+          const result = await this.runStreamOnce(
+            prompt,
+            {
+              ...callbacks,
+              onText: (chunk, fullText) => {
+                const text = firstText ? CONVERSATION_RESTART_NOTICE + chunk : chunk;
+                firstText = false;
+                callbacks.onText?.(text, CONVERSATION_RESTART_NOTICE + fullText);
+              },
+              onComplete: (result) => callbacks.onComplete?.(withConversationRestartNotice(result)),
+            },
+            freshOptions,
+            { recordPrompt: false }
+          );
+          return withConversationRestartNotice(result);
+        } catch (retryError) {
+          return notifyFailure(retryError);
+        }
+      }
       const conversationId = this.getWorkspaceWriteRecoveryConversationId(error, options);
       if (conversationId) {
         console.warn(
@@ -624,16 +692,11 @@ export class AntigravityRunner extends CliRunnerBase {
             { recordPrompt: false }
           );
         } catch (recoveryError) {
-          const err =
-            recoveryError instanceof Error ? recoveryError : new Error(String(recoveryError));
-          callbacks.onError?.(err);
-          throw recoveryError;
+          return notifyFailure(recoveryError);
         }
       }
 
-      const err = error instanceof Error ? error : new Error(String(error));
-      callbacks.onError?.(err);
-      throw error;
+      return notifyFailure(error);
     }
   }
 
@@ -714,6 +777,7 @@ export class AntigravityRunner extends CliRunnerBase {
     let deniedActions: unknown;
     let sawNativeEvent = false;
     let backendReady = false;
+    let sawStepUpdate = false;
     const emittedToolSteps = new Set<string>();
     let cachedStderr = '';
     let cachedStderrError: AntigravityStderrError | undefined;
@@ -758,6 +822,7 @@ export class AntigravityRunner extends CliRunnerBase {
         }
 
         if (event.event === 'step_update' && event.step_update) {
+          sawStepUpdate = true;
           const step = event.step_update;
           sessionId = step.conversation_id ?? sessionId;
 
@@ -921,12 +986,16 @@ export class AntigravityRunner extends CliRunnerBase {
       },
       wrapExitError: (error, stderr = '') => {
         const stderrError = getStderrError(stderr);
-        const terminated = this.finishedReasonError(
-          finalResponse ?? { conversation_id: sessionId },
-          stderrError,
-          error,
-          fullText
-        );
+        const terminated =
+          (!backendReady && !sawStepUpdate
+            ? preTurnMissingConversation(finalResponse, error)
+            : undefined) ??
+          this.finishedReasonError(
+            finalResponse ?? { conversation_id: sessionId },
+            stderrError,
+            error,
+            fullText
+          );
         if (terminated) {
           return stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
         }
@@ -1160,6 +1229,19 @@ export class AntigravityRunner extends CliRunnerBase {
       return error.conversationId;
     }
     return options?.sessionId;
+  }
+
+  private freshConversationOptions(error: unknown, options?: RunOptions): RunOptions | undefined {
+    if (
+      options?.sessionId &&
+      error instanceof AntigravityMissingConversationError &&
+      error.sessionId === options.sessionId
+    ) {
+      console.warn(
+        `[antigravity] Conversation ${options.sessionId.slice(0, 8)}... not found before turn; retrying in a new conversation`
+      );
+      return { ...options, sessionId: undefined };
+    }
   }
 
   private finishedReasonError(

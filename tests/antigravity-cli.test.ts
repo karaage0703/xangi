@@ -7,6 +7,7 @@ import {
   isNonRetryableError,
 } from '../src/errors.js';
 import hookTermination from './fixtures/antigravity-hook-termination-1.4.12.json';
+import missingConversation from './fixtures/antigravity-missing-conversation-1.5.21.json';
 import printTimeout from './fixtures/antigravity-print-timeout-1.5.0.json';
 import { processManager } from '../src/process-manager.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -1582,6 +1583,163 @@ describe('AntigravityRunner', () => {
   });
 
   describe('structured finished_reason', () => {
+    it.each(
+      ['run', 'stream'].flatMap((mode) => ['', 'error: '].map((prefix) => ({ mode, prefix })))
+    )(
+      'retries a missing conversation once with the original prompt ($mode, $prefix)',
+      async ({ mode, prefix }) => {
+        const runner = new AntigravityRunner({ workdir: tmpdir() });
+        const { result, stderr, exitCode } = missingConversation;
+        const onError = vi.fn();
+        const onComplete = vi.fn();
+        const onText = vi.fn();
+        const options = { sessionId: result.conversation_id, appSessionId: 'app-session' };
+        const promise =
+          mode === 'run'
+            ? runner.run('original task', options)
+            : runner.runStream('original task', { onError, onComplete, onText }, options);
+        const observed = promise.catch((error: unknown) => error);
+        const proc = await waitForProcess();
+        emitResult(proc, mode, { ...result, error: prefix + result.error });
+        proc.stderr.emit('data', Buffer.from(stderr));
+        proc.emit('close', exitCode);
+        const retry = await waitForProcess(2);
+        const { spawn } = await import('child_process');
+        const [firstArgs, retryArgs] = vi
+          .mocked(spawn)
+          .mock.calls.map(([, args]) => args as string[]);
+        expect(firstArgs).toContain('--conversation');
+        expect(firstArgs.at(-1)).not.toContain('<system-context>');
+        expect(retryArgs).not.toContain('--conversation');
+        expect(retryArgs.at(-1)).toContain('original task');
+        expect(retryArgs.at(-1)).toContain('<system-context>');
+        if (mode === 'stream') {
+          retry.stdout.emit(
+            'data',
+            Buffer.from(
+              JSON.stringify({
+                event: 'step_update',
+                step_update: { step_type: 'agent_response', text_delta: 'answer' },
+              }) + '\n'
+            )
+          );
+        }
+        emitResult(retry, mode, {
+          status: 'SUCCESS',
+          response: 'answer',
+          conversation_id: 'new-conversation',
+        });
+        retry.emit('close', 0);
+        const answer = await observed;
+        expect(answer).toMatchObject({
+          result: '以前の会話が見つからないため、新しい会話で続けました。\n\nanswer',
+          sessionId: 'new-conversation',
+        });
+        expect(onError).not.toHaveBeenCalled();
+        if (mode === 'stream') {
+          expect(onText).toHaveBeenCalledExactlyOnceWith(
+            (answer as { result: string }).result,
+            (answer as { result: string }).result
+          );
+          expect(onComplete).toHaveBeenCalledExactlyOnceWith(answer);
+        }
+        const { logPrompt } = await import('../src/transcript-logger.js');
+        expect(logPrompt).toHaveBeenCalledOnce();
+        expect(await getProcesses()).toHaveLength(2);
+      }
+    );
+
+    it.each(['run', 'stream'])('does not retry a failed fresh attempt (%s)', async (mode) => {
+      const runner = new AntigravityRunner({});
+      const { result, exitCode } = missingConversation;
+      const onError = vi.fn();
+      const onComplete = vi.fn();
+      const options = { sessionId: result.conversation_id };
+      const promise =
+        mode === 'run'
+          ? runner.run('task', options)
+          : runner.runStream('task', { onError, onComplete }, options);
+      const observed = promise.catch((error: unknown) => error);
+      const proc = await waitForProcess();
+      emitResult(proc, mode, result);
+      proc.emit('close', exitCode);
+      const retry = await waitForProcess(2);
+      emitResult(retry, mode, { ...result, error: 'upstream request failed' });
+      retry.emit('close', exitCode);
+      const error = await observed;
+      expect(formatAgentErrorForUser(error)).toContain('upstream request failed');
+      expect(onComplete).not.toHaveBeenCalled();
+      if (mode === 'stream') expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+      expect(await getProcesses()).toHaveLength(2);
+    });
+
+    it.each(
+      ['run', 'stream'].flatMap((mode) =>
+        [
+          'absent',
+          'different',
+          'unrelated error',
+          'nonzero turns',
+          'nonzero usage',
+          'unknown usage',
+          ...(mode === 'stream' ? ['stream progress'] : []),
+        ].map((resume) => ({ mode, resume }))
+      )
+    )(
+      'does not retry without evidence of a matching pre-turn failure ($mode, $resume)',
+      async ({ mode, resume }) => {
+        const runner = new AntigravityRunner({});
+        const { result, stderr, exitCode } = missingConversation;
+        const sessionId =
+          resume === 'absent'
+            ? undefined
+            : resume === 'different'
+              ? '00000000-0000-4000-8000-000000000002'
+              : result.conversation_id;
+        const onError = vi.fn();
+        const promise =
+          mode === 'run'
+            ? runner.run('task', { sessionId })
+            : runner.runStream('task', { onError }, { sessionId });
+        const observed = promise.catch((error: unknown) => error);
+        const proc = await waitForProcess();
+        const failure = resume === 'unrelated error' ? 'upstream request failed' : result.error;
+        if (resume === 'stream progress') {
+          proc.stdout.emit(
+            'data',
+            Buffer.from(
+              '{"event":"step_update","step_update":{"step_type":"tool","state":"ACTIVE","tool_name":"example"}}\n'
+            )
+          );
+        }
+        emitResult(proc, mode, {
+          ...result,
+          error: failure,
+          num_turns: resume === 'nonzero turns' ? 1 : result.num_turns,
+          usage:
+            resume === 'nonzero usage'
+              ? { ...result.usage, cache_read_tokens: 1 }
+              : resume === 'unknown usage'
+                ? undefined
+                : result.usage,
+        });
+        proc.stderr.emit(
+          'data',
+          Buffer.from(resume === 'unrelated error' ? `error: ${failure}\n` : stderr)
+        );
+        proc.emit('close', exitCode);
+        const error = await observed;
+        const message = formatAgentErrorForUser(error);
+        expect(message).toContain(failure);
+        expect(message).not.toContain('新しい会話で続けました');
+        expect(isNonRetryableError(error)).toBe(true);
+        expect(await getProcesses()).toHaveLength(1);
+        if (mode === 'stream') {
+          expect(onError).toHaveBeenCalledExactlyOnceWith(error);
+        }
+      }
+    );
+
     it.each(['run', 'stream'])(
       'keeps unknown stderr reasons diagnostic-only rather than prohibiting retry (%s)',
       async (mode) => {

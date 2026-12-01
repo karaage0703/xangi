@@ -1,0 +1,20 @@
+{
+  "exitCode": 1,
+  "stderr": "error: conversation \"00000000-0000-4000-8000-000000000001\" not found\n",
+  "result": {
+    "conversation_id": "00000000-0000-4000-8000-000000000001",
+    "status": "ERROR",
+    "response": "",
+    "error": "conversation \"00000000-0000-4000-8000-000000000001\" not found",
+    "duration_seconds": 0.000119042,
+    "num_turns": 0,
+    "usage": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "thinking_tokens": 0,
+      "cache_read_tokens": 0,
+      "total_tokens": 0
+    },
+    "finished_reason": "error"
+  }
+}
