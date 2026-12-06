@@ -10,6 +10,8 @@
 
 xangi is an AI assistant that connects Claude Code, Codex, OpenCode, Cursor CLI, Grok CLI, Antigravity CLI, GitHub Copilot CLI, or a Local LLM to Discord, Slack, Telegram, Web Chat, and LINE. Discord is recommended, but xangi can also run with only a browser.
 
+[Official xangi website](https://xangi.pages.dev/)
+
 <p>
   <img src="docs/images/xangi-cover.png" width="640" alt="xangi cover with a blue x mark and a Web Chat illustration">
 </p>
@@ -151,21 +153,13 @@ Extensions connect specialized operations or services to xangi conversations, UI
 
 Use Settings in the Web UI for every runtime control and the common non-secret startup settings, each with explicit apply timing. Select per-channel settings by name and inspect both saved and effective values. The page lists login status and version for every supported AI-agent CLI and can run its official self-update after confirmation. Write-only API-key inputs save to the existing local secret store without redisplaying stored values. Add or manage external capabilities from Extensions. See the [usage guide](docs/en/usage.md#web-chat-ui) and [Extension Integration](docs/en/usage.md#extension-integration) for details.
 
-- [xangi-search](https://github.com/karaage0703/xangi-search) - An extension for searching your workspace
-- [xangi-stackchan](https://github.com/karaage0703/xangi-stackchan) - An extension that brings xangi responses, expressions, and head movement to M5Stack devices
-- [xangi-even-g2](https://github.com/karaage0703/xangi-even-g2) - An extension with an Even Hub app and bridge for using xangi from Even Realities G2
-- [xangi-avatar](https://github.com/karaage0703/xangi-avatar) - A browser-based 2D avatar for voice conversations, screen sharing, and OBS
-- [xangi-terminal](https://github.com/karaage0703/xangi-terminal) - A browser terminal with direct shell access and natural-language command suggestions
-- [xangi-dots](https://github.com/karaage0703/xangi-dots) - Bidirectional requests, responses, file transfers, and progress notifications with Dots
-- [xangi-stopwatch](https://github.com/karaage0703/xangi-stopwatch) - Voice conversations through the built-in microphone, screen, and speaker over USB or Tailscale
-- [xangi-tasks](https://github.com/karaage0703/xangi-tasks) - Task and category management, with requests to xangi from tasks
-- [xangi-remote-desktop](https://github.com/karaage0703/xangi-remote-desktop) - View and control the same PC’s VNC desktop from a browser
-- [xangi-voice-input](https://github.com/airpocket-soundman/xangi-voice-input) - Japanese input using Chrome speech recognition
-- [xangi-studio](https://github.com/karaage0703/xangi-studio) - Review PRs and documents, and edit drafts
-- [xangi-feed](https://github.com/karaage0703/xangi-feed) - A feed reader for RSS, blogs, papers, podcasts, and YouTube, with article discussions through xangi
-- [xangi-report](https://github.com/karaage0703/xangi-report) - Save and organize HTML reports created in AI conversations, and read them on desktop or mobile
-- [xangi-location](https://github.com/karaage0703/xangi-location) - Look up your latest OwnTracks location in xangi, including its timestamp and accuracy
-- [xangi-context](https://github.com/karaage0703/xangi-context) - Visualize token usage, estimated costs, and the context breakdown
+### Official extensions
+
+Browse the [official extension directory](https://xangi.pages.dev/en/extensions/) for descriptions and links to the GitHub repositories.
+
+### Community extensions
+
+Browse the [community extension catalog](https://xangi.pages.dev/en/community/). In the Web UI, open Extensions → Community extensions to start setup from the listed commit.
 
 ## Related projects
 

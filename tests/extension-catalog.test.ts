@@ -119,7 +119,7 @@ async function writeRemoteSource(
 }
 
 describe('development extension catalog', () => {
-  it('shows every README-listed official extension with empty env and state', async () => {
+  it('shows the built-in official extension catalog with empty env and state', async () => {
     const root = await mkdtemp(join(tmpdir(), 'xangi-extension-empty-catalog-'));
     delete process.env.XANGI_EXTENSION_DEV_MANIFESTS;
     process.env.XANGI_EXTENSIONS_FILE = join(root, 'extensions.json');
@@ -247,14 +247,6 @@ describe('development extension catalog', () => {
       }),
     ]);
     expect(entries.every((entry) => !('version' in entry))).toBe(true);
-    const readmes = await Promise.all([
-      readFile(join(process.cwd(), 'README.md'), 'utf8'),
-      readFile(join(process.cwd(), 'README.en.md'), 'utf8'),
-    ]);
-    for (const entry of entries) {
-      expect(entry.setupRepositoryUrl).toBeDefined();
-      for (const readme of readmes) expect(readme).toContain(entry.setupRepositoryUrl);
-    }
     expect([
       ...extensionIdsReservedForRepository(entries, 'https://github.com/karaage0703/xangi-search'),
     ]).toEqual(['xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
@@ -269,6 +261,14 @@ describe('development extension catalog', () => {
     expect([
       ...(await loadExtensionIdsReservedForRepository('https://github.com/example/other')),
     ]).toEqual(['xangi-search', 'xangi-stackchan', 'xangi-even-g2', 'xangi-avatar', 'xangi-terminal', 'xangi-dots', 'xangi-stopwatch', 'xangi-tasks', 'xangi-remote-desktop', 'xangi-studio', 'xangi-feed', 'xangi-report', 'xangi-location', 'xangi-context']);
+  });
+
+  it.each([
+    ['README.md', 'https://xangi.pages.dev/extensions/'],
+    ['README.en.md', 'https://xangi.pages.dev/en/extensions/'],
+  ])('links %s to its official extension directory', async (file, url) => {
+    const readme = await readFile(join(process.cwd(), file), 'utf8');
+    expect(readme).toContain(`](${url})`);
   });
 
   it('isolates an unsupported repository manifest and keeps the official catalog visible', async () => {

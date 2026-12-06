@@ -2,9 +2,11 @@ import { instanceCliCommand } from './instance-cli.js';
 import { execFile } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { fetchCommunityCatalog, findCommunityExtension } from './community-extension-catalog.js';
 import { ValidationError } from './errors.js';
 import {
   inspectPublicGitHubExtension,
+  isGitCommitSha,
   listRemoteExtensionSources,
   preparePublicGitHubExtension,
   type PrepareExtensionRepositoryOptions,
@@ -31,6 +33,7 @@ export interface RepositoryExtensionUpdateInfo {
   targetCommitSha: string;
   repositoryUrl: string;
   updateAvailable: boolean;
+  communityCatalog?: true;
 }
 
 export interface ExtensionUpdateRequest {
@@ -160,9 +163,22 @@ async function inspectExtensionUpdateSource(
   if (!manifest.update) {
     throw new ValidationError(`${id} does not declare an update preparation`);
   }
-  const target = await inspectPublicGitHubExtension(source.repositoryUrl, {
-    fetch: dependencies.fetch,
-  });
+  let targetCommitSha: string;
+  if (source.communityCatalog) {
+    const catalog = await fetchCommunityCatalog(dependencies.fetch).catch(() => {
+      throw new ValidationError('コミュニティ一覧を読み込めませんでした');
+    });
+    const approved = findCommunityExtension(catalog, id, source.repositoryUrl);
+    if (!approved) {
+      throw new ValidationError('この拡張は現在コミュニティカタログに掲載されていません');
+    }
+    targetCommitSha = approved.commitSha;
+  } else {
+    const target = await inspectPublicGitHubExtension(source.repositoryUrl, {
+      fetch: dependencies.fetch,
+    });
+    targetCommitSha = target.commitSha;
+  }
   const extensionRoot = dirname(source.manifestPath);
   return {
     info: {
@@ -170,9 +186,10 @@ async function inspectExtensionUpdateSource(
       displayName: manifest.displayName,
       currentVersion: manifest.version,
       currentCommitSha: source.commitSha,
-      targetCommitSha: target.commitSha,
+      targetCommitSha,
       repositoryUrl: source.repositoryUrl,
-      updateAvailable: source.commitSha !== target.commitSha,
+      updateAvailable: source.commitSha !== targetCommitSha,
+      ...(source.communityCatalog ? { communityCatalog: true } : {}),
     },
     extensionRoot,
     ...(manifest.setup
@@ -208,6 +225,9 @@ export async function createExtensionUpdateRequest(
       `current version: ${info.currentVersion}`,
       `current commit: ${info.currentCommitSha}`,
       `target commit: ${info.targetCommitSha}`,
+      ...(info.communityCatalog
+        ? [`approved commit: ${info.repositoryUrl}/commit/${info.targetCommitSha}`]
+        : []),
       `extension root: ${inspection.extensionRoot}`,
       `setup document: ${inspection.setupDocument ?? 'not declared'}`,
       '',
@@ -237,7 +257,7 @@ export async function updateExtension(
   },
   dependencies: UpdateDependencies = {}
 ): Promise<RepositoryExtensionUpdateResult> {
-  if (!/^[a-f0-9]{40}$/.test(input.expectedCommitSha)) {
+  if (!isGitCommitSha(input.expectedCommitSha)) {
     throw new ValidationError('extension_update requires a full 40-character commit SHA');
   }
   const info = await inspectExtensionUpdate(input.id, dependencies);
@@ -271,6 +291,7 @@ export async function updateExtension(
     expectedCommitSha: input.expectedCommitSha,
     expectedPreviousCommitSha: info.currentCommitSha,
     expectedExtensionId: input.id,
+    communityCatalog: info.communityCatalog,
     beforeSwap: async ({ candidateManifest }) => {
       if (!candidateManifest.update) {
         throw new ValidationError(`${input.id} candidate does not declare an update preparation`);

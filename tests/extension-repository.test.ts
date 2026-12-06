@@ -54,15 +54,15 @@ describe('public GitHub extension repositories', () => {
       return new Response(null, { status: 404 });
     };
 
-    const source = await preparePublicGitHubExtension('https://github.com/example/demo', {
+    const options = {
       dataDir,
       fetch: request as typeof fetch,
-      download: async (url, maxBytes) => {
+      download: async (url: string, maxBytes: number) => {
         expect(url).toBe(`https://api.github.com/repos/example/demo/tarball/${sha}`);
         expect(maxBytes).toBe(50 * 1024 * 1024);
         return new Uint8Array([1, 2, 3]);
       },
-      extract: async (_artifact, destination) => {
+      extract: async (_artifact: Uint8Array, destination: string) => {
         await mkdir(destination, { recursive: true });
         await writeFile(
           join(destination, 'xangi-extension.json'),
@@ -80,8 +80,18 @@ describe('public GitHub extension repositories', () => {
         await writeFile(join(destination, 'README.md'), '# Setup\n');
       },
       now: () => new Date('2026-08-15T00:00:00.000Z'),
-    });
+    };
 
+    const repositoryUrl = 'https://github.com/example/demo';
+    await expect(
+      preparePublicGitHubExtension(repositoryUrl, { ...options, expectedExtensionId: 'other' })
+    ).rejects.toThrow('Extension id changed: expected other, got demo');
+    expect(await listRemoteExtensionSources(dataDir)).toEqual([]);
+
+    const source = await preparePublicGitHubExtension(repositoryUrl, {
+      ...options,
+      expectedExtensionId: 'demo',
+    });
     expect(source).toMatchObject({
       repository: 'example/demo',
       repositoryUrl: 'https://github.com/example/demo',

@@ -23,24 +23,47 @@ afterEach(async () => {
   );
 });
 
-async function fixture(options: { withSetupDocument?: boolean } = {}) {
+async function fixture(options: { withSetupDocument?: boolean; communityCatalog?: true } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'xangi-extension-update-'));
   temporaryDirectories.push(dataDir);
   let sha = 'a'.repeat(40);
+  const repositoryUrl = 'https://github.com/example/demo-extension';
+  let approvedCommit: string | undefined = sha;
+  const requestedUrls: string[] = [];
   let version = '1.0.0';
   let permissions: string[] = [];
-  let composer: {path: string; permissions?: Array<'microphone'>} | undefined;
+  let composer: { path: string; permissions?: Array<'microphone'> } | undefined;
   let updatePreparation = {
     command: './prepare-update',
     args: ['$SHOULD_NOT_EXPAND'],
   };
   const request = (async (input) => {
     const url = String(input);
+    requestedUrls.push(url);
+    if (url === 'https://xangi.pages.dev/community/catalog.json') {
+      return Response.json({
+        schemaVersion: 1,
+        extensions: approvedCommit
+          ? [
+              {
+                id: 'demo-extension',
+                displayName: 'Demo extension',
+                description: '',
+                repositoryUrl,
+                commitSha: approvedCommit,
+              },
+            ]
+          : [],
+      });
+    }
     if (url.endsWith('/repos/example/demo-extension')) {
       return Response.json({ private: false, default_branch: 'main' });
     }
     if (url.endsWith('/repos/example/demo-extension/commits/main')) {
       return Response.json({ sha });
+    }
+    if (approvedCommit && url.endsWith(`/repos/example/demo-extension/commits/${approvedCommit}`)) {
+      return Response.json({ sha: approvedCommit });
     }
     return new Response(null, { status: 404 });
   }) as typeof fetch;
@@ -50,10 +73,7 @@ async function fixture(options: { withSetupDocument?: boolean } = {}) {
     await mkdir(dirname(entrypoint), { recursive: true });
     await writeFile(entrypoint, '#!/bin/sh\n');
     await chmod(entrypoint, 0o755);
-    await writeFile(
-      updatePreparationPath,
-      '#!/bin/sh\nprintf %s "$1" > prepared-argument.txt\n'
-    );
+    await writeFile(updatePreparationPath, '#!/bin/sh\nprintf %s "$1" > prepared-argument.txt\n');
     await chmod(updatePreparationPath, 0o755);
     await writeFile(
       join(destination, 'xangi-extension.json'),
@@ -69,22 +89,22 @@ async function fixture(options: { withSetupDocument?: boolean } = {}) {
           : { setup: { instructions: 'XANGI_SETUP.md' } }),
         update: { prepare: updatePreparation },
         permissions,
-        capabilities: [{id: 'example.ui', protocol: 'http', healthPath: '/health'}],
-        ui: {capability: 'example.ui', path: '/', ...(composer ? {composer} : {})},
+        capabilities: [{ id: 'example.ui', protocol: 'http', healthPath: '/health' }],
+        ui: { capability: 'example.ui', path: '/', ...(composer ? { composer } : {}) },
       })
     );
     await writeFile(join(destination, 'README.md'), '# Setup\n');
     await writeFile(join(destination, 'XANGI_SETUP.md'), '# Extension setup\n');
   };
-  const source = await preparePublicGitHubExtension(
-    'https://github.com/example/demo-extension',
-    {
-      dataDir,
-      fetch: request,
-      download: async () => new Uint8Array([1]),
-      extract,
-    }
-  );
+  const source = await preparePublicGitHubExtension(repositoryUrl, {
+    dataDir,
+    fetch: request,
+    download: async () => new Uint8Array([1]),
+    extract,
+    ...(options.communityCatalog
+      ? { communityCatalog: true, expectedCommitSha: sha, expectedExtensionId: 'demo-extension' }
+      : {}),
+  });
   const linked: LinkedExtension = {
     id: 'demo-extension',
     manifestPath: source.manifestPath,
@@ -96,12 +116,16 @@ async function fixture(options: { withSetupDocument?: boolean } = {}) {
     request,
     extract,
     linked,
+    requestedUrls,
     currentSha: sha,
+    setApprovedCommit(commitSha: string | undefined) {
+      approvedCommit = commitSha;
+    },
     setCandidate(candidate: {
       sha: string;
       version: string;
       permissions?: string[];
-      composer?: {path: string; permissions?: Array<'microphone'>};
+      composer?: { path: string; permissions?: Array<'microphone'> };
       updatePreparation?: { command: string; args: string[] };
     }) {
       sha = candidate.sha;
@@ -158,58 +182,112 @@ describe('repository-managed extension updates', () => {
     expect(request.prompt).toContain('only if user-facing setup documents or bundled skills exist');
   });
 
-  it('prepares, relinks, starts, and doctors a pinned update in the host process', async () => {
-    const setup = await fixture();
-    const target = 'b'.repeat(40);
-    setup.setCandidate({ sha: target, version: '1.1.0' });
-    const actions: ExtensionAction[] = [];
-    let preparedAt = '';
-    const result = await updateExtension(
-      {
+  it.each([undefined, true] as const)(
+    'prepares, relinks, starts, and doctors a pinned update (community = %s)',
+    async (communityCatalog) => {
+      const setup = await fixture({ communityCatalog });
+      const target = 'b'.repeat(40);
+      setup.setCandidate({ sha: communityCatalog ? 'c'.repeat(40) : target, version: '1.1.0' });
+      setup.setApprovedCommit(target);
+      setup.requestedUrls.length = 0;
+      const actions: ExtensionAction[] = [];
+      let preparedAt = '';
+      const result = await updateExtension(
+        {
+          id: 'demo-extension',
+          expectedCommitSha: target,
+          workspace: '/workspace',
+        },
+        {
+          dataDir: setup.dataDir,
+          fetch: setup.request,
+          download: async (url) => {
+            expect(url).toBe(
+              `https://api.github.com/repos/example/demo-extension/tarball/${target}`
+            );
+            return new Uint8Array([2]);
+          },
+          extract: setup.extract,
+          listLinkedExtensions: async () => [setup.linked],
+          prepareDependencies: async (root, preparation) => {
+            preparedAt = root;
+            expect(preparation).toEqual({
+              command: './prepare-update',
+              args: ['$SHOULD_NOT_EXPAND'],
+            });
+          },
+          link: async (manifestPath, options) => ({
+            ...setup.linked,
+            manifestPath,
+            autostart: options.autostart,
+          }),
+          runAction: async (_linked, action) => {
+            actions.push(action);
+            if (action === 'status') return { ok: true, running: true, healthy: true };
+            if (action === 'doctor') return { ok: true, running: true, healthy: true };
+            return { running: action === 'start', healthy: action === 'start' };
+          },
+        }
+      );
+
+      expect(result).toEqual({
         id: 'demo-extension',
-        expectedCommitSha: target,
-        workspace: '/workspace',
+        previousVersion: '1.0.0',
+        version: '1.1.0',
+        previousCommitSha: setup.currentSha,
+        commitSha: target,
+        running: true,
+        healthy: true,
+        doctorPassed: true,
+        rolledBack: false,
+      });
+      expect(preparedAt).toBe(dirname(setup.linked.manifestPath));
+      expect(actions).toEqual(['status', 'stop', 'start', 'doctor']);
+      const [updatedSource] = await listRemoteExtensionSources(setup.dataDir);
+      expect(updatedSource.communityCatalog).toBe(communityCatalog);
+      expect(setup.requestedUrls.some((url) => url.endsWith('/commits/main'))).toBe(
+        !communityCatalog
+      );
+    }
+  );
+
+  it('checks the community listing again before using an update conversation target', async () => {
+    const setup = await fixture({ communityCatalog: true });
+    const target = 'b'.repeat(40);
+    setup.setCandidate({ sha: 'c'.repeat(40), version: '1.1.0' });
+    setup.requestedUrls.length = 0;
+    const dependencies = {
+      dataDir: setup.dataDir,
+      fetch: setup.request,
+      listLinkedExtensions: async () => [setup.linked],
+      runAction: async () => {
+        throw new Error('An unapproved update must not invoke extension actions');
       },
-      {
-        dataDir: setup.dataDir,
-        fetch: setup.request,
-        download: async () => new Uint8Array([2]),
-        extract: setup.extract,
-        listLinkedExtensions: async () => [setup.linked],
-        prepareDependencies: async (root, preparation) => {
-          preparedAt = root;
-          expect(preparation).toEqual({
-            command: './prepare-update',
-            args: ['$SHOULD_NOT_EXPAND'],
-          });
-        },
-        link: async (manifestPath, options) => ({
-          ...setup.linked,
-          manifestPath,
-          autostart: options.autostart,
-        }),
-        runAction: async (_linked, action) => {
-          actions.push(action);
-          if (action === 'status') return { ok: true, running: true, healthy: true };
-          if (action === 'doctor') return { ok: true, running: true, healthy: true };
-          return { running: action === 'start', healthy: action === 'start' };
-        },
-      }
+    };
+    await expect(createExtensionUpdateRequest('demo-extension', dependencies)).rejects.toThrow(
+      'already up to date'
     );
 
-    expect(result).toEqual({
-      id: 'demo-extension',
-      previousVersion: '1.0.0',
-      version: '1.1.0',
-      previousCommitSha: setup.currentSha,
-      commitSha: target,
-      running: true,
-      healthy: true,
-      doctorPassed: true,
-      rolledBack: false,
-    });
-    expect(preparedAt).toBe(dirname(setup.linked.manifestPath));
-    expect(actions).toEqual(['status', 'stop', 'start', 'doctor']);
+    setup.setApprovedCommit(target);
+    const request = await createExtensionUpdateRequest('demo-extension', dependencies);
+    expect(request.info).toMatchObject({ targetCommitSha: target, communityCatalog: true });
+    expect(request.prompt).toContain(`https://github.com/example/demo-extension/commit/${target}`);
+    const update = () =>
+      updateExtension(
+        { id: 'demo-extension', expectedCommitSha: target, workspace: '/workspace' },
+        dependencies
+      );
+
+    setup.setApprovedCommit('d'.repeat(40));
+    await expect(update()).rejects.toThrow('Extension update target changed');
+    setup.setApprovedCommit(undefined);
+    await expect(update()).rejects.toThrow('コミュニティカタログに掲載されていません');
+    expect(setup.requestedUrls).toEqual(
+      Array(4).fill('https://xangi.pages.dev/community/catalog.json')
+    );
+    expect(await listRemoteExtensionSources(setup.dataDir)).toMatchObject([
+      { commitSha: setup.currentSha, communityCatalog: true },
+    ]);
   });
 
   it('requires explicit approval before adding manifest permissions', async () => {
