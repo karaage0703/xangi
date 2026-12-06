@@ -154,6 +154,10 @@ export function managedExtensionHostContext(
   return context;
 }
 
+export function isExtensionId(value: unknown): value is string {
+  return typeof value === 'string' && EXTENSION_ID.test(value);
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -228,8 +232,7 @@ export function parseExtensionManifest(value: unknown): ExtensionManifest {
   } = value;
   if (
     schemaVersion !== 2 ||
-    typeof id !== 'string' ||
-    !EXTENSION_ID.test(id) ||
+    !isExtensionId(id) ||
     typeof displayName !== 'string' ||
     !displayName.trim() ||
     typeof version !== 'string' ||
@@ -438,8 +441,7 @@ function parseStore(value: unknown): ExtensionStore {
   const extensions = value.extensions.map((extension) => {
     if (
       !isRecord(extension) ||
-      typeof extension.id !== 'string' ||
-      !EXTENSION_ID.test(extension.id) ||
+      !isExtensionId(extension.id) ||
       typeof extension.manifestPath !== 'string' ||
       !isAbsolute(extension.manifestPath) ||
       typeof extension.enabled !== 'boolean' ||

@@ -32,7 +32,10 @@ export interface DevelopmentExtensionCatalogEntry {
   updateSupported?: boolean;
   statusKnown: boolean;
   actionsAvailable: boolean;
-  source?: Pick<RemoteExtensionSource, 'repositoryUrl' | 'commitSha' | 'license'>;
+  source?: Pick<
+    RemoteExtensionSource,
+    'repositoryUrl' | 'commitSha' | 'license' | 'communityCatalog'
+  >;
 }
 
 export type DevelopmentExtensionCatalogIssueCode =
@@ -519,8 +522,20 @@ async function extensionReadmePath(root: string): Promise<string | undefined> {
   return undefined;
 }
 
-export async function createExtensionSetupRequest(id: string): Promise<ExtensionSetupRequest> {
+export async function createExtensionSetupRequest(
+  id: string,
+  expectedSource?: RemoteExtensionSource
+): Promise<ExtensionSetupRequest> {
   let selected = (await loadDisplayCatalog()).entries.find((entry) => entry.manifest.id === id);
+  if (
+    expectedSource &&
+    (!selected?.source?.communityCatalog ||
+      selected.source.repositoryUrl !== expectedSource.repositoryUrl ||
+      selected.source.commitSha !== expectedSource.commitSha ||
+      selected.manifestPath !== expectedSource.manifestPath)
+  ) {
+    throw new Error('Community extension source changed before setup');
+  }
   if (!selected) {
     const linked = (await listExtensions()).find((entry) => entry.id === id);
     if (!linked) throw new Error(`Unknown development extension: ${id}`);
@@ -549,6 +564,12 @@ export async function createExtensionSetupRequest(id: string): Promise<Extension
         ? [
             `source repository: ${selected.source.repositoryUrl}`,
             `source commit: ${selected.source.commitSha}`,
+            ...(selected.source.communityCatalog
+              ? [
+                  `approved commit: ${selected.source.repositoryUrl}/commit/${selected.source.commitSha}`,
+                  'Use the prepared local extension root throughout setup. Do not clone, pull, or replace the approved source.',
+                ]
+              : []),
             ...(selected.source.license ? [`reported license: ${selected.source.license}`] : []),
           ]
         : []),
@@ -726,6 +747,7 @@ export async function listDevelopmentExtensionCatalog(): Promise<DevelopmentExte
                 repositoryUrl: source.repositoryUrl,
                 commitSha: source.commitSha,
                 ...(source.license ? { license: source.license } : {}),
+                ...(source.communityCatalog ? { communityCatalog: source.communityCatalog } : {}),
               },
             }
           : {}),

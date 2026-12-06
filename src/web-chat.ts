@@ -209,10 +209,16 @@ import {
   uninstallDevelopmentExtension,
 } from './extension-catalog.js';
 import {
+  createCommunityCatalogReader,
+  findCommunityExtension,
+} from './community-extension-catalog.js';
+import {
+  isGitCommitSha,
   parsePublicGitHubRepositoryUrl,
   preparePublicGitHubExtension,
 } from './extension-repository.js';
 import {
+  isExtensionId,
   listExtensions,
   loadExtensionManifest,
   resolveExtensionAgentBackend,
@@ -282,6 +288,7 @@ const FILE_MIME_TYPES: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.aac': 'audio/aac',
   '.mp3': 'audio/mpeg',
+  '.mov': 'video/quicktime',
   '.mp4': 'video/mp4',
   '.wav': 'audio/wav',
   '.m4a': 'audio/mp4',
@@ -1867,6 +1874,7 @@ ${delegatedTeam.prompt}`
   conversationService?.resume();
   const petCreations = new Map<string, { sessionId: string; requestId: string; message: string }>();
 
+  const readCommunityCatalog = createCommunityCatalogReader();
   let catalogPending: ReturnType<typeof listDevelopmentExtensionCatalog> | undefined;
   let catalogExpires = 0;
   const readExtensionCatalog = () => {
@@ -2728,7 +2736,21 @@ ${delegatedTeam.prompt}`
       return;
     }
 
-    if (url === '/api/extensions/repositories' && req.method === 'POST') {
+    if (url === '/api/extensions/community' && req.method === 'GET') {
+      const catalog = await readCommunityCatalog();
+      const headers = { 'Cache-Control': 'no-store' };
+      if (catalog) {
+        sendJson(res, 200, catalog, headers);
+      } else {
+        sendJson(res, 503, { error: 'コミュニティ一覧を読み込めませんでした' }, headers);
+      }
+      return;
+    }
+
+    if (
+      (url === '/api/extensions/repositories' || url === '/api/extensions/community') &&
+      req.method === 'POST'
+    ) {
       await handleExtensionMutation(req, res, async () => {
         const raw = await readRawBody(req, 8 * 1024);
         const body = JSON.parse(raw) as unknown;
@@ -2740,17 +2762,48 @@ ${delegatedTeam.prompt}`
         ) {
           throw new Error('GitHub repository URL is required');
         }
-        const repositoryUrl = (body as Record<string, string>).url;
+        const {
+          url: repositoryUrl,
+          expectedExtensionId,
+          commitSha,
+        } = body as Record<string, unknown> & { url: string };
+        if (expectedExtensionId !== undefined && !isExtensionId(expectedExtensionId)) {
+          throw new Error('Expected extension id is invalid');
+        }
         const requestedRepository = parsePublicGitHubRepositoryUrl(repositoryUrl);
-        const source = await preparePublicGitHubExtension(repositoryUrl, {
-          reservedIds: await loadExtensionIdsReservedForRepository(
+        let approved;
+        if (url === '/api/extensions/community') {
+          if (!isExtensionId(expectedExtensionId) || !isGitCommitSha(commitSha)) {
+            throw new Error('コミュニティ拡張のIDと完全なコミットSHAが必要です');
+          }
+          const catalog = await readCommunityCatalog(true);
+          if (!catalog) throw new Error('コミュニティ一覧を読み込めませんでした');
+          approved = findCommunityExtension(
+            catalog,
+            expectedExtensionId,
             requestedRepository.repositoryUrl
-          ),
+          );
+          if (approved?.commitSha !== commitSha) {
+            throw new Error('カタログの掲載内容が変わりました。再読み込みして確認してください');
+          }
+        } else if (expectedExtensionId !== undefined || commitSha !== undefined) {
+          throw new Error('コミュニティ拡張の選択には拡張画面の再読み込みが必要です');
+        }
+        const sourceUrl = approved?.repositoryUrl ?? requestedRepository.repositoryUrl;
+        const source = await preparePublicGitHubExtension(sourceUrl, {
+          ...(approved
+            ? {
+                communityCatalog: true,
+                expectedExtensionId: approved.id,
+                expectedCommitSha: approved.commitSha,
+              }
+            : {}),
+          reservedIds: await loadExtensionIdsReservedForRepository(sourceUrl),
         });
         const extensionId = (
           await loadExtensionManifest(source.manifestPath, { requireEntrypoint: false })
         ).id;
-        const setup = await createExtensionSetupRequest(extensionId);
+        const setup = await createExtensionSetupRequest(extensionId, approved ? source : undefined);
         sendExtensionConversation(res, 'Setup', setup, { source });
       });
       return;

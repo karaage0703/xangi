@@ -22,6 +22,7 @@ export interface RemoteExtensionSource {
   addedAt: string;
   updatedAt?: string;
   license?: string;
+  communityCatalog?: true;
 }
 
 interface RemoteExtensionSourceStore {
@@ -39,6 +40,7 @@ export interface PrepareExtensionRepositoryOptions {
   expectedCommitSha?: string;
   expectedExtensionId?: string;
   expectedPreviousCommitSha?: string;
+  communityCatalog?: true;
   beforeSwap?: (context: ExtensionRepositorySwapContext) => Promise<void>;
   afterSwap?: (context: ExtensionRepositorySwapContext) => Promise<void>;
   beforeRollback?: (context: ExtensionRepositorySwapContext) => Promise<void>;
@@ -63,6 +65,10 @@ interface GitHubRepositoryDetails {
   repositoryUrl: string;
   defaultBranch: string;
   license?: string;
+}
+
+export function isGitCommitSha(value: unknown): value is string {
+  return typeof value === 'string' && value.length === 40 && COMMIT_PATTERN.test(value);
 }
 
 export function parsePublicGitHubRepositoryUrl(value: string): {
@@ -138,17 +144,16 @@ export async function preparePublicGitHubExtension(
   repositoryUrl: string,
   options: PrepareExtensionRepositoryOptions = {}
 ): Promise<RemoteExtensionSource> {
-  const inspection = await inspectPublicGitHubExtension(repositoryUrl, { fetch: options.fetch });
-  if (options.expectedCommitSha && inspection.commitSha !== options.expectedCommitSha) {
-    throw new Error(
-      `Extension update target changed: expected ${options.expectedCommitSha}, got ${inspection.commitSha}`
-    );
+  if (
+    options.communityCatalog &&
+    (!isGitCommitSha(options.expectedCommitSha) || !options.expectedExtensionId)
+  ) {
+    throw new Error('Community extensions require an approved commit SHA and extension id');
   }
-  const archiveUrl = `https://api.github.com/repos/${inspection.repository}/tarball/${inspection.commitSha}`;
-  const artifact = await (options.download ?? downloadBytes)(archiveUrl, MAX_ARCHIVE_BYTES);
+  const { repository } = parsePublicGitHubRepositoryUrl(repositoryUrl);
   const dataDir = resolve(options.dataDir ?? defaultRemoteExtensionDataDir());
   const sourcesDir = join(dataDir, 'extensions', 'sources');
-  const destination = join(sourcesDir, encodeURIComponent(inspection.repository));
+  const destination = join(sourcesDir, encodeURIComponent(repository));
   const lockDir = join(dataDir, 'extension-source.lock');
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   await acquireLock(lockDir);
@@ -160,13 +165,37 @@ export async function preparePublicGitHubExtension(
   let swapContext: ExtensionRepositorySwapContext | undefined;
   try {
     const current = await listRemoteExtensionSources(dataDir);
-    const currentSource = current.find((item) => item.repository === inspection.repository);
+    const currentSource = current.find((item) => item.repository === repository);
+    const matchingSources = current.filter(
+      (item) => item.repository.toLowerCase() === repository.toLowerCase()
+    );
+    if (!options.communityCatalog && matchingSources.some((item) => item.communityCatalog)) {
+      throw new Error('Community extensions can only be updated through the community catalog');
+    }
+    if (
+      options.communityCatalog &&
+      matchingSources.length > 0 &&
+      (!options.expectedPreviousCommitSha || !currentSource?.communityCatalog)
+    ) {
+      throw new Error('This repository is already registered. Use the existing extension entry.');
+    }
     if (
       options.expectedPreviousCommitSha &&
       currentSource?.commitSha !== options.expectedPreviousCommitSha
     ) {
       throw new Error('Extension source changed after the update conversation started');
     }
+    const inspection = await inspectPublicGitHubExtension(repositoryUrl, {
+      fetch: options.fetch,
+      ...(options.communityCatalog ? { commitSha: options.expectedCommitSha } : {}),
+    });
+    if (options.expectedCommitSha && inspection.commitSha !== options.expectedCommitSha) {
+      throw new Error(
+        `Extension update target changed: expected ${options.expectedCommitSha}, got ${inspection.commitSha}`
+      );
+    }
+    const archiveUrl = `https://api.github.com/repos/${inspection.repository}/tarball/${inspection.commitSha}`;
+    const artifact = await (options.download ?? downloadBytes)(archiveUrl, MAX_ARCHIVE_BYTES);
     await mkdir(sourcesDir, { recursive: true, mode: 0o700 });
     stagingDir = await mkdtemp(join(sourcesDir, '.xangi-extension-'));
     await (options.extract ?? extractExtensionTarGzip)(artifact, stagingDir);
@@ -194,6 +223,7 @@ export async function preparePublicGitHubExtension(
       addedAt: currentSource?.addedAt ?? now.toISOString(),
       ...(currentSource ? { updatedAt: now.toISOString() } : {}),
       ...(inspection.license ? { license: inspection.license } : {}),
+      ...(options.communityCatalog ? { communityCatalog: true } : {}),
     };
     swapContext = {
       candidateManifest: manifest,
@@ -289,12 +319,21 @@ export async function preparePublicGitHubExtension(
 
 export async function inspectPublicGitHubExtension(
   repositoryUrl: string,
-  options: { fetch?: typeof fetch } = {}
+  options: { fetch?: typeof fetch; commitSha?: string } = {}
 ): Promise<PublicGitHubExtensionInspection> {
+  if (options.commitSha !== undefined && !isGitCommitSha(options.commitSha)) {
+    throw new Error('Extension commit must be a full lowercase SHA');
+  }
   const parsed = parsePublicGitHubRepositoryUrl(repositoryUrl);
   const request = options.fetch ?? fetch;
-  const details = await readGitHubRepository(parsed.repository, request);
-  const commitSha = await resolveGitHubCommit(details.repository, details.defaultBranch, request);
+  const redirect = options.commitSha ? 'error' : undefined;
+  const details = await readGitHubRepository(parsed.repository, request, redirect);
+  const commitSha = await resolveGitHubCommit(
+    details.repository,
+    options.commitSha ?? details.defaultBranch,
+    request,
+    redirect
+  );
   return {
     repository: details.repository,
     repositoryUrl: details.repositoryUrl,
@@ -321,10 +360,12 @@ async function validateSetupDocument(root: string, configured?: string): Promise
 
 async function readGitHubRepository(
   repository: string,
-  request: typeof fetch
+  request: typeof fetch,
+  redirect?: RequestRedirect
 ): Promise<GitHubRepositoryDetails> {
   const response = await request(`https://api.github.com/repos/${repository}`, {
     headers: githubHeaders(),
+    redirect,
     signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`GitHub repository lookup failed: HTTP ${response.status}`);
@@ -348,15 +389,16 @@ async function readGitHubRepository(
 async function resolveGitHubCommit(
   repository: string,
   ref: string,
-  request: typeof fetch
+  request: typeof fetch,
+  redirect?: RequestRedirect
 ): Promise<string> {
   const response = await request(
     `https://api.github.com/repos/${repository}/commits/${encodeURIComponent(ref)}`,
-    { headers: githubHeaders(), signal: AbortSignal.timeout(15_000) }
+    { headers: githubHeaders(), redirect, signal: AbortSignal.timeout(15_000) }
   );
   if (!response.ok) throw new Error(`GitHub commit lookup failed: HTTP ${response.status}`);
   const value = (await response.json()) as unknown;
-  if (!isRecord(value) || typeof value.sha !== 'string' || !COMMIT_PATTERN.test(value.sha)) {
+  if (!isRecord(value) || !isGitCommitSha(value.sha)) {
     throw new Error('GitHub repository returned an invalid commit SHA');
   }
   return value.sha;
@@ -459,8 +501,7 @@ function parseRemoteExtensionSource(value: unknown, dataDir: string): RemoteExte
     !isRecord(value) ||
     typeof value.repository !== 'string' ||
     typeof value.repositoryUrl !== 'string' ||
-    typeof value.commitSha !== 'string' ||
-    !COMMIT_PATTERN.test(value.commitSha) ||
+    !isGitCommitSha(value.commitSha) ||
     typeof value.manifestPath !== 'string' ||
     typeof value.assetSha256 !== 'string' ||
     !/^[a-f0-9]{64}$/.test(value.assetSha256) ||
@@ -468,7 +509,8 @@ function parseRemoteExtensionSource(value: unknown, dataDir: string): RemoteExte
     !Number.isFinite(Date.parse(value.addedAt)) ||
     (value.updatedAt !== undefined &&
       (typeof value.updatedAt !== 'string' || !Number.isFinite(Date.parse(value.updatedAt)))) ||
-    (value.license !== undefined && typeof value.license !== 'string')
+    (value.license !== undefined && typeof value.license !== 'string') ||
+    (value.communityCatalog !== undefined && value.communityCatalog !== true)
   ) {
     throw new Error('invalid extension source entry');
   }
@@ -505,6 +547,7 @@ function parseRemoteExtensionSource(value: unknown, dataDir: string): RemoteExte
     addedAt: value.addedAt,
     ...(value.updatedAt ? { updatedAt: value.updatedAt } : {}),
     ...(value.license ? { license: value.license } : {}),
+    ...(value.communityCatalog ? { communityCatalog: true } : {}),
   };
 }
 

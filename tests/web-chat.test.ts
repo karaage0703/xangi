@@ -44,6 +44,7 @@ import {
 import { tmpdir } from 'os';
 import { basename, join } from 'path';
 import { createHash } from 'crypto';
+import { execFileSync } from 'node:child_process';
 import { createServer, type Server } from 'http';
 import { startWebChat } from '../src/web-chat.js';
 import { reserveConversation } from '../src/conversation-locks.js';
@@ -4544,6 +4545,244 @@ describe('web-chat HTTP API', () => {
     });
   });
 
+  it('reads and caches validated community metadata from the fixed upstream', async () => {
+    const localFetch = fetch;
+    const upstreamUrl = 'https://xangi.pages.dev/community/catalog.json';
+    const entry = {
+      id: 'xangi-example',
+      displayName: 'Example',
+      description: 'A community extension',
+      repositoryUrl: 'https://github.com/example/demo',
+      commitSha: 'a'.repeat(40),
+    };
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      expect(input).toBe(upstreamUrl);
+      expect(init?.redirect).toBe('error');
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      return Response.json({
+        schemaVersion: 1,
+        extensions: [
+          {
+            ...entry,
+            repositoryUrl: entry.repositoryUrl + '.git/',
+            stars: 0,
+            version: '0.1.0',
+            extra: 'ignored',
+          },
+          entry,
+          { ...entry, id: 'xangi-other', repositoryUrl: 'https://github.com/other/demo' },
+          { ...entry, id: '../invalid' },
+          { ...entry, repositoryUrl: 'https://example.com/example/demo' },
+          { ...entry, id: 'missing-pin', commitSha: undefined },
+          { ...entry, id: 'uppercase-pin', commitSha: 'A'.repeat(40) },
+          { ...entry, id: 'short-pin', commitSha: 'a'.repeat(7) },
+          null,
+        ],
+      });
+    });
+    try {
+      const official = await localFetch(`${baseUrl}/api/extensions`);
+      expect(official.status).toBe(200);
+      expect(upstream).not.toHaveBeenCalled();
+
+      const url = `${baseUrl}/api/extensions/community?url=https://example.invalid/`;
+      const responses = await Promise.all([localFetch(url), localFetch(url)]);
+      responses.push(await localFetch(url));
+      for (const response of responses) {
+        expect(response.status).toBe(200);
+        expect(await response.json()).toEqual({
+          schemaVersion: 1,
+          extensions: [
+            { ...entry, stars: 0, version: '0.1.0' },
+            { ...entry, id: 'xangi-other', repositoryUrl: 'https://github.com/other/demo' },
+          ],
+        });
+      }
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  it.each([
+    ['a non-JSON response', () => new Response('<html>Site fallback</html>')],
+    ['an unsupported schema', () => Response.json({ schemaVersion: 2, extensions: [] })],
+    ['an oversized stream', () => new Response(' '.repeat(512 * 1024 + 1))],
+    ['an upstream failure', () => new Response(null, { status: 404 })],
+  ])('isolates %s from the official catalog and briefly caches the failure', async (_, response) => {
+    const localFetch = fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response());
+    try {
+      const url = `${baseUrl}/api/extensions/community`;
+      expect((await localFetch(url)).status).toBe(503);
+      expect((await localFetch(url)).status).toBe(503);
+      const official = await localFetch(`${baseUrl}/api/extensions`);
+      expect(official.status).toBe(200);
+      expect((await official.json()).extensions).toContainEqual(
+        expect.objectContaining({ id: 'xangi-search' })
+      );
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  it('requires a current community listing for the selected repository, id and exact commit', async () => {
+    const localFetch = fetch;
+    const catalogUrl = 'https://xangi.pages.dev/community/catalog.json';
+    const githubApi = 'https://api.github.com/repos/example/demo';
+    const entry = {
+      id: 'xangi-example',
+      displayName: 'Example',
+      description: 'A community extension',
+      repositoryUrl: 'https://github.com/example/demo',
+      commitSha: 'a'.repeat(40),
+    };
+    const archiveRoot = join(process.env.DATA_DIR!, 'archive-fixture');
+    const archiveRepo = join(archiveRoot, 'synthetic-repo');
+    mkdirSync(archiveRepo, { recursive: true });
+    writeFileSync(join(archiveRepo, 'README.md'), '# Setup');
+    const archive = (id: string) => {
+      writeFileSync(
+        join(archiveRepo, 'xangi-extension.json'),
+        JSON.stringify({
+          schemaVersion: 2,
+          id,
+          displayName: 'Example',
+          version: '1.0.0',
+          entrypoint: 'bin/demo',
+          runtime: { kind: 'managed-http' },
+          capabilities: [],
+        })
+      );
+      return new Uint8Array(
+        execFileSync('tar', ['-czf', '-', '-C', archiveRoot, 'synthetic-repo'])
+      );
+    };
+    let manifestId = 'wrong-manifest-id';
+    let approvedCommit = entry.commitSha;
+    let resolvedCommit = entry.commitSha;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (input === catalogUrl) {
+        return Response.json({
+          schemaVersion: 1,
+          extensions: [{ ...entry, commitSha: approvedCommit }],
+        });
+      }
+      if (input === githubApi) {
+        expect(init?.redirect).toBe('error');
+        return Response.json({ private: false, default_branch: 'main' });
+      }
+      if (input === `${githubApi}/commits/${entry.commitSha}`) {
+        expect(init?.redirect).toBe('error');
+        return Response.json({ sha: resolvedCommit });
+      }
+      if (input === `${githubApi}/tarball/${entry.commitSha}`)
+        return new Response(archive(manifestId));
+      throw new Error(`Unexpected upstream: ${String(input)}`);
+    });
+    const communityUrl = `${baseUrl}/api/extensions/community`;
+    const directUrl = `${baseUrl}/api/extensions/repositories`;
+    const selection = {
+      url: entry.repositoryUrl,
+      expectedExtensionId: entry.id,
+      commitSha: entry.commitSha,
+    };
+    const post = (body: Record<string, unknown>, url = communityUrl, origin = baseUrl) =>
+      localFetch(url, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    const sourceStore = join(process.env.DATA_DIR!, 'extension-sources.json');
+    try {
+      expect((await localFetch(communityUrl)).status).toBe(200);
+      upstream.mockClear();
+      expect((await post(selection, communityUrl, 'https://example.invalid')).status).toBe(403);
+      expect((await post({ ...selection, commitSha: undefined })).status).toBe(400);
+      expect((await post({ ...selection, commitSha: undefined }, directUrl)).status).toBe(400);
+      expect((await post(selection, directUrl)).status).toBe(400);
+      expect(upstream).not.toHaveBeenCalled();
+
+      approvedCommit = 'b'.repeat(40);
+      expect((await post(selection)).status).toBe(400);
+      approvedCommit = entry.commitSha;
+      expect((await post({ ...selection, expectedExtensionId: 'wrong-id' })).status).toBe(400);
+      expect((await post({ ...selection, url: 'https://github.com/example/other' })).status).toBe(
+        400
+      );
+      expect(upstream.mock.calls.map(([input]) => input)).toEqual([
+        catalogUrl,
+        catalogUrl,
+        catalogUrl,
+      ]);
+
+      resolvedCommit = 'c'.repeat(40);
+      expect((await post(selection)).status).toBe(400);
+      expect(upstream.mock.calls.some(([input]) => String(input).includes('/tarball/'))).toBe(
+        false
+      );
+
+      resolvedCommit = entry.commitSha;
+      const wrongManifest = await post(selection);
+      expect(wrongManifest.status).toBe(400);
+      expect(await wrongManifest.json()).toMatchObject({
+        error: expect.stringContaining('Extension id changed'),
+      });
+      expect(existsSync(sourceStore)).toBe(false);
+
+      manifestId = entry.id;
+      const installed = await post(selection);
+      expect(installed.status).toBe(200);
+      expect(await installed.json()).toMatchObject({
+        sessionId: expect.any(String),
+        prompt: expect.stringContaining(`${entry.repositoryUrl}/commit/${entry.commitSha}`),
+        source: { commitSha: entry.commitSha, communityCatalog: true },
+      });
+      const stored = JSON.parse(readFileSync(sourceStore, 'utf8'));
+      expect(stored.sources).toMatchObject([
+        { commitSha: entry.commitSha, communityCatalog: true },
+      ]);
+      const listed = await localFetch(`${baseUrl}/api/extensions`);
+      expect((await listed.json()).extensions).toContainEqual(
+        expect.objectContaining({
+          id: entry.id,
+          source: expect.objectContaining({ communityCatalog: true }),
+        })
+      );
+
+      upstream.mockClear();
+      expect((await post({ url: 'https://github.com/Example/Demo.git/' }, directUrl)).status).toBe(
+        400
+      );
+      expect(upstream).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(sourceStore, 'utf8'))).toEqual(stored);
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
+  it('rejects an invalid expected extension ID before contacting GitHub', async () => {
+    const localFetch = fetch;
+    const upstream = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected fetch'));
+    try {
+      const response = await localFetch(`${baseUrl}/api/extensions/repositories`, {
+        method: 'POST',
+        headers: { Origin: baseUrl, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: 'https://github.com/example/demo',
+          expectedExtensionId: '../invalid',
+        }),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'Expected extension id is invalid' });
+      expect(upstream).not.toHaveBeenCalled();
+    } finally {
+      upstream.mockRestore();
+    }
+  });
+
   it('rejects unsafe extension repository URLs and cross-origin repository additions', async () => {
     const blocked = await fetch(`${baseUrl}/api/extensions/repositories`, {
       method: 'POST',
@@ -7469,6 +7708,36 @@ process.stdin.on('end', () => process.exit(0));
       );
       expect(denied.status).toBe(403);
     }
+  });
+
+  it('serves uploaded MOV previews as QuickTime video and supports byte ranges', async () => {
+    const sessionId = createWebSession();
+    const bytes = Buffer.from('fixture MOV payload');
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'video/quicktime' }), 'clip.mov');
+    const uploaded = await fetch(`${baseUrl}/api/upload`, { method: 'POST', body: form });
+    expect(uploaded.status).toBe(200);
+    const { files } = await uploaded.json();
+    const file = files[0].path;
+    logPrompt(testDir, sessionId, `動画を確認して\n[Attachment] ${file}`);
+
+    const params = new URLSearchParams({ sessionId, path: file });
+    const info = await fetch(`${baseUrl}/api/session-attachment?${params}&mode=info`);
+    expect(info.status).toBe(200);
+    expect(await info.json()).toMatchObject({ kind: 'video' });
+
+    const preview = await fetch(`${baseUrl}/api/session-attachment?${params}&mode=raw`, {
+      headers: { Range: 'bytes=0-6' },
+    });
+    expect(preview.status).toBe(206);
+    expect(preview.headers.get('content-type')).toBe('video/quicktime');
+    expect(preview.headers.get('content-range')).toBe(`bytes 0-6/${bytes.length}`);
+    expect(Buffer.from(await preview.arrayBuffer())).toEqual(bytes.subarray(0, 7));
+
+    const download = await fetch(`${baseUrl}/api/session-attachment?${params}&mode=download`);
+    expect(download.status).toBe(200);
+    expect(download.headers.get('content-disposition')).toContain('attachment');
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(bytes);
   });
 
   it('serves only declared session documents and keeps downloads available', async () => {

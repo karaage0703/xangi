@@ -10,6 +10,8 @@
 
 Claude Code、Codex、OpenCode、Cursor CLI、Grok CLI、Antigravity CLI、GitHub Copilot CLI、Local LLMを、Discord、Slack、Telegram、Web Chat、LINEから使えるAIアシスタントです。Discordを推奨しますが、ブラウザだけでも利用できます。
 
+[xangi公式サイト](https://xangi.pages.dev/)
+
 <p>
   <img src="docs/images/xangi-cover.png" width="640" alt="xangiのカバー画像。青いxマークとWeb Chatのイラスト">
 </p>
@@ -151,21 +153,13 @@ docker compose up xangi-gpu -d --build
 
 Web UIの「設定」では全ランタイム設定と日常運用向けの起動設定を、反映タイミング付きで変更できます。チャンネル固有設定は名前で選び、保存値と実効値を確認できます。対応する全AIエージェントCLIのログイン状態・versionを一覧し、確認後に公式自己更新を実行できます。APIキーは値を再表示しない書き込み専用入力から既存のローカル秘密情報ストアへ保存できます。「拡張」からは外部機能を追加・管理できます。詳しくは[使い方ガイド](docs/usage.md#webチャットui)と[Extension連携](docs/usage.md#extension連携)を参照してください。
 
-- [xangi-search](https://github.com/karaage0703/xangi-search) - ワークスペースを検索する拡張機能
-- [xangi-stackchan](https://github.com/karaage0703/xangi-stackchan) - xangiの応答をM5Stackで喋らせ、表情や首振りと連動する拡張機能
-- [xangi-even-g2](https://github.com/karaage0703/xangi-even-g2) - Even Realities G2からxangiを操作するEven Hubアプリとbridgeの拡張機能
-- [xangi-avatar](https://github.com/karaage0703/xangi-avatar) - 音声会話・画面共有・OBSに対応するブラウザ2Dアバター
-- [xangi-terminal](https://github.com/karaage0703/xangi-terminal) - ブラウザからシェルを操作し、自然言語でコマンドを提案するターミナル
-- [xangi-dots](https://github.com/karaage0703/xangi-dots) - Dotsとの双方向の依頼・回答・ファイル転送、進捗通知
-- [xangi-stopwatch](https://github.com/karaage0703/xangi-stopwatch) - 本体マイク・画面・スピーカーでの会話、USB・Tailscale接続
-- [xangi-tasks](https://github.com/karaage0703/xangi-tasks) - タスク整理・カテゴリ管理と、タスクからxangiへの仕事の依頼
-- [xangi-remote-desktop](https://github.com/karaage0703/xangi-remote-desktop) - 同じPCのVNC画面をブラウザから閲覧・操作
-- [xangi-voice-input](https://github.com/airpocket-soundman/xangi-voice-input) - Chromeの音声認識で日本語入力
-- [xangi-studio](https://github.com/karaage0703/xangi-studio) - PR・資料のレビューと原稿の編集
-- [xangi-feed](https://github.com/karaage0703/xangi-feed) - RSS・ブログ・論文・Podcast・YouTubeをまとめて読み、記事についてxangiと話せるフィードリーダー
-- [xangi-report](https://github.com/karaage0703/xangi-report) - AIとの会話で作ったHTMLレポートを保存・整理し、PCやスマホで閲覧
-- [xangi-location](https://github.com/karaage0703/xangi-location) - OwnTracksから本人の最新位置を受信し、取得時刻と精度とともにxangiから参照
-- [xangi-context](https://github.com/karaage0703/xangi-context) - トークン使用量・参考コスト・コンテキスト内訳を可視化
+### 公式拡張
+
+[公式拡張一覧](https://xangi.pages.dev/extensions/)で、各拡張の機能とGitHubリポジトリを確認できます。
+
+### コミュニティ拡張
+
+公開された拡張は[コミュニティ拡張カタログ](https://xangi.pages.dev/community/)で探せます。Web UIの「拡張」→「コミュニティ拡張」から、掲載コミットのセットアップを開始できます。
 
 ## 関連プロジェクト
 

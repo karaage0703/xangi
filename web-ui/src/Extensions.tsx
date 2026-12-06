@@ -1,6 +1,7 @@
 import { ExtensionIcon, shortExtensionName } from './ExtensionIcon';
 import { useExtensionFavorites } from './extensionFavorites';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { CommunityExtensions } from './CommunityExtensions';
 import { AppTopbar } from './AppTopbar';
 import { getJson, requestJson } from './api';
 import { openSetupSession } from './extensionSetup';
@@ -25,6 +26,7 @@ interface ExtensionEntry {
     repositoryUrl: string;
     commitSha: string;
     license?: string;
+    communityCatalog?: true;
   };
 }
 
@@ -95,6 +97,18 @@ export function Extensions() {
     const result = await requestJson<ExtensionSetupResponse>('/api/extensions/repositories', {
       method: 'POST',
       body: JSON.stringify({ url }),
+    });
+    openSetupSession(result);
+  };
+
+  const requestCommunitySetup = async (
+    url: string,
+    expectedExtensionId: string,
+    commitSha: string
+  ) => {
+    const result = await requestJson<ExtensionSetupResponse>('/api/extensions/community', {
+      method: 'POST',
+      body: JSON.stringify({ url, expectedExtensionId, commitSha }),
     });
     openSetupSession(result);
   };
@@ -303,6 +317,13 @@ export function Extensions() {
           </form>
         </details>
 
+        <CommunityExtensions
+          requestSetup={requestCommunitySetup}
+          registeredRepositories={extensions.flatMap((entry) =>
+            entry.source ? [entry.source.repositoryUrl.toLowerCase()] : []
+          )}
+        />
+
         {error ? (
           <div className="extensions-notice error" role="alert">
             {error}
@@ -361,7 +382,15 @@ export function Extensions() {
                               {new URL(extension.source.repositoryUrl).pathname.slice(1)}
                             </a>
                             {' @ '}
-                            {extension.source.commitSha.slice(0, 7)}
+                            <a
+                              href={`${extension.source.repositoryUrl}/commit/${extension.source.commitSha}`}
+                              title={extension.source.commitSha}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {extension.source.commitSha.slice(0, 7)}
+                            </a>
+                            {extension.source.communityCatalog ? ' · コミュニティカタログ' : ''}
                             {extension.source.license ? ` · ${extension.source.license}` : ''}
                           </dd>
                         </div>
@@ -440,7 +469,11 @@ export function Extensions() {
                         onClick={() => void requestExtensionAction(extension, 'update')}
                         disabled={!extension.actionsAvailable || Boolean(actionId)}
                       >
-                        {busy ? '確認中…' : '更新を確認'}
+                        {busy
+                          ? '確認中…'
+                          : extension.source?.communityCatalog
+                            ? '掲載コミットの更新を確認'
+                            : '更新を確認'}
                       </button>
                     ) : null}
                     <button
