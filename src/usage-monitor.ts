@@ -663,8 +663,38 @@ export async function runAgyUsageProbe(timeoutMs = AGY_USAGE_TIMEOUT_MS): Promis
   if (antigravityApiKey()) throw new Error('Antigravity account usage is disabled in API key mode');
   const env = getSafeEnv();
   const configuredCommand = configuredBackendCommand('agy', env);
+  const deadline = performance.now() + timeoutMs;
+  const run = (args: string[]) =>
+    collectAgyUsageOutput(configuredCommand, args, env, deadline, timeoutMs);
+
+  let result = await run(['usage', '--output-format', 'json']);
+  // The official 1.5.22 release added the usage subcommand.
+  // Agy 1.5.25 reports "unexpected argument" for unknown positional arguments;
+  // the "unknown command" variants are defensive, not verified against an older binary.
+  const unsupported =
+    /^(?:error:[ \t]*)?(?:unexpected argument|unknown (?:command|subcommand))[ \t]+["']usage["'](?:\.|[ \t]+for[ \t]+["']agy["'])?[ \t]*\r?$/im;
+  if (result.code !== null && result.code !== 0 && unsupported.test(result.stderr)) {
+    result = await run(['--print', '/usage', '--output-format', 'json']);
+  }
+  if (result.code !== 0) {
+    throw new Error(`agy usage probe exited with code ${result.code}: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
+}
+
+function collectAgyUsageOutput(
+  command: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  deadline: number,
+  timeoutMs: number
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const remainingMs = Math.ceil(deadline - performance.now());
+  const timeoutError = () => new Error(`agy usage probe timed out after ${timeoutMs}ms`);
+  if (remainingMs <= 0) return Promise.reject(timeoutError());
+
   return new Promise((resolve, reject) => {
-    const child = spawn(configuredCommand, ['--print', '/usage', '--output-format', 'json'], {
+    const child = spawn(command, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       env,
     });
@@ -679,9 +709,9 @@ export async function runAgyUsageProbe(timeoutMs = AGY_USAGE_TIMEOUT_MS): Promis
       }, 1000).unref();
       if (!settled) {
         settled = true;
-        reject(new Error(`agy usage probe timed out after ${timeoutMs}ms`));
+        reject(timeoutError());
       }
-    }, timeoutMs);
+    }, remainingMs);
 
     child.stdout.on('data', (chunk) => {
       stdout += chunk.toString();
@@ -702,11 +732,7 @@ export async function runAgyUsageProbe(timeoutMs = AGY_USAGE_TIMEOUT_MS): Promis
       clearTimeout(timer);
       if (settled) return;
       settled = true;
-      if (code !== 0) {
-        reject(new Error(`agy usage probe exited with code ${code}: ${stderr.trim()}`));
-        return;
-      }
-      resolve(stdout);
+      resolve({ code, stdout, stderr });
     });
   });
 }
