@@ -1,5 +1,6 @@
 import { createReadStream, statSync } from 'fs';
 import type { IncomingMessage, ServerResponse } from 'http';
+import { pipeline, type Readable } from 'stream';
 
 const MEBIBYTE = 1024 * 1024;
 const DEFAULT_UPLOAD_MAX_BYTES = 64 * MEBIBYTE;
@@ -65,6 +66,12 @@ export function readJsonObjectBody(
   });
 }
 
+// A read error (file removed, unreadable) must end the response instead of
+// surfacing as an uncaught 'error' event that would take the server down.
+function pipeFile(stream: Readable, res: ServerResponse): void {
+  pipeline(stream, res, () => {});
+}
+
 export function serveFile(
   req: IncomingMessage,
   res: ServerResponse,
@@ -120,13 +127,13 @@ export function serveFile(
       'Content-Range': `bytes ${start}-${end}/${size}`,
     });
     if (req.method === 'HEAD') res.end();
-    else createReadStream(filePath, { start, end }).pipe(res);
+    else pipeFile(createReadStream(filePath, { start, end }), res);
     return;
   }
 
   res.writeHead(200, baseHeaders);
   if (req.method === 'HEAD') res.end();
-  else createReadStream(filePath).pipe(res);
+  else pipeFile(createReadStream(filePath), res);
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
