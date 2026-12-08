@@ -183,7 +183,7 @@ Monitorの「入力待ちをすべて完了」は、対象IDを `POST /api/sessi
 - Markdownの描画は`MarkdownBody`をチャットとファイルプレビューで共有する。アプリルートの`MarkdownPreferencesProvider`が単一改行の表示設定（既定ON）を保持し、`localStorage`の`xangi-markdown-breaks`へ保存、storageイベントで別タブと同期する。ON時は`remark-gfm`に`remark-breaks`を追加し、OFF時は従来のsoft breakとする。保存失敗時も現在の画面では設定を反映し、再読込後の永続化ができない旨を通知する。元のメッセージ・ファイル本文を加工しない。
 - `/workspace` は同じReactアプリのworkspace browser/editorモード。`workspace-browser.ts`が`WORKSPACE_PATH`配下だけを列挙・読込し、workspace相対pathに加えて同じroot内の絶対pathを正規化する。hidden/state/依存物/build成果物・symlink・非テキスト・1 MiB超は拒否する。Web Chatのテキストファイルリンクは`/workspace?path=...&line=...`へ変換し、親directoryと対象fileを開いて指定行を選択する。コードフェンス・inline code・indent code内の`MEDIA:`は分割対象外とし、実メディア記法だけをMarkdownの外へ分離する。MarkdownのYAML frontmatterから`tags`を抽出し、UI側でタグ絞り込みと名前・更新日時の並び替えを行う。保存は読込時SHA-256との一致を確認し、同一directoryの一時fileからatomic renameする。外部変更時は409を返し、UIが再読込を促す
 - Workspace一覧の表示除外は `WORKSPACE_BROWSER_EXCLUDE` で設定する（既定は除外なし、例 `logs,skills,hooks,tmp`）。カンマ区切りで空白・空要素・重複を除去する。未設定・空欄なら表示除外なし。workspace相対パスへ大小文字を区別した完全一致で適用する（glob不可）。`logs` は直下だけ、`tmp/web-uploads` はそのフォルダだけに一致する。末尾の `/` は除去する。一覧APIは設定で隠したフォルダ数 `excludedDirectoryCount` を返し、UIにも表示する。全workspace共通・再起動後に反映。直接pathを指定した一覧・読込・保存は許可し、既存のhidden/state等のアクセス制限とは分離する。
-- `/schedules` は予定管理モード。Web / Discord / Slack / Telegram予定の追加・編集・有効状態変更・削除・手動実行をHTTP API経由で行う。手動実行は確認dialogを経て通常のscheduler runner経路を使い、停止中の予定も実行できるが、保存済みの有効状態と次回発火時刻は変えない。同一予定が実行中なら重複実行を拒否する。Web予定の`channelId`は新規会話を示す予約値へ統一し、任意の`projectId`を保存する。実行時にProjectの存在を再検証して新しいWeb sessionを作成し、そのsessionへ通常のWeb agent runner経路でturnを追加する
+- `/schedules` は予定管理モード。Web / Discord / Slack / Telegram / LINE予定の追加・編集・有効状態変更・削除・手動実行をHTTP API経由で行う。手動実行は確認dialogを経て通常のscheduler runner経路を使い、停止中の予定も実行できるが、保存済みの有効状態と次回発火時刻は変えない。同一予定が実行中なら重複実行を拒否する。Web予定の`channelId`は新規会話を示す予約値へ統一し、任意の`projectId`を保存する。実行時にProjectの存在を再検証して新しいWeb sessionを作成し、そのsessionへ通常のWeb agent runner経路でturnを追加する
 - `agent-runs.ts`は比較・委譲向けの独立実行台帳を`DATA_DIR/agent-runs.json`へmode 0600でatomic保存する。`POST /api/agent-runs`はbackend・model・effort・登録済みworkspaceを固定した新規Web sessionを作り、既存Dynamic Runnerで非同期実行する。台帳にはtask SHA-256、session ID、状態、所要時間、backend別usageを保存し、trajectory pathは実ファイルが生成された場合だけ保存する。`GET /api/agent-runs`と`GET /api/agent-runs/:id`で取得できる。親子で同じWorkspaceや親配下のWorkspaceを使用でき、分離の要否は作業内容に応じてAIが判断する。子が完了・失敗したら、他の子の終了を待たず親へ結果を渡す。親が作業中ならホスト側で待ち、モデルによる短周期の`agent wait`反復を避ける。Local LLMがエラー文を返した場合は成功扱いせずfailedを記録する。gateと自動修復は外部の作業フローが担当する
 - Chat / Files / Schedules / Monitor / Extensionsは共通navigation shellを使う。desktopでは左のactivity rail、768px以下またはtouch端末の低い横画面では下部navigationへ切り替え、Monitor・Extensions・theme selectorを`その他`sheetへ収める。system / light / darkの選択をlocalStorageへ保存して`data-theme`でsemantic color tokenを切り替える。Monitorの表示分類は`isActive`なら実行中、Openかつ非実行なら入力待ち、Closedなら完了とする。内部では`lifecycle`をOpen / Closed、`isCurrent`を次回投稿のrouting pointerとして別々に維持する。`lifecycle`がない既存Sessionはrouting pointerの有無にかかわらずClosedとし、実際に次の入力を受けた時点でOpenへ移行する
 - Reactはbuild時に静的assetへbundleするため、配布先にNode.js以外のフロントエンド実行依存を追加しない
@@ -767,7 +767,9 @@ WebからDiscord／Slackへ会話を作るときは、担当Agentの作業チャ
 
 ### スケジューラー（scheduler.ts）
 
-チャンネル担当に専用Discord/Slack接続がある場合、platform bridgeは共通Botから投稿する前に`agent-connection-schedules.ts`へ実行を委譲します。親は予定と重複実行ガードを保持し、`agent-connection-runtime.ts`が担当・サービスに一致する1つの有効な子を選びます。子の登録済みplatform runnerが専用Botの認証・Agent設定で実行し、予定のコピーや移動は行いません。
+予定の保存、編集、タイマー起動は親インスタンスに集約します。Webの「予定」で送信先を選ぶと、保存前に担当と送信先が表示されます。一覧では全件の担当・送信先・次回実行を確認できます。Discord/Slack予定は実行時に送信先チャンネルの担当設定を読み、担当のワークスペースと実行設定を使います。専用Botは親から委譲された実行を処理します。専用Botのデータ領域にある旧予定は読み込まず、必要な予定は本体で登録します。
+
+予定の担当に専用Discord/Slack接続がある場合、親は共通Botから投稿する前に`agent-connection-schedules.ts`へ実行を委譲します。親は予定と重複実行ガードを保持し、`agent-connection-runtime.ts`が担当・サービスに一致する1つの有効な子を選びます。子の登録済みplatform runnerが専用Botの認証・Agent設定で実行し、予定のコピーや移動は行いません。
 
 要求ID付きの親子IPCで開始・配信receipt・結果を対応付けます。子の終了は未完了要求を失敗にし、IPC層での再送や共通Botへの代行は行いません。子の起動中はreadyを最大60秒待ちます。専用接続なしの担当は従来経路を使い、専用接続が無効・複数・未接続なら配信を拒否します。子は再委譲しません。
 

@@ -33,10 +33,10 @@ const fixture = {
       const workspace = req.url.includes('workspace');
       const component = workspace
         ? 'React.createElement(Workspace)'
-        : `React.createElement(React.Fragment,null,React.createElement(Settings),...['user','assistant'].map(role=>React.createElement('article',{className:'message '+role,key:role},React.createElement(MessageContent,{markdown:true,content:${JSON.stringify(content)}}))))`;
+        : `React.createElement(React.Fragment,null,React.createElement(Settings),React.createElement(MarkdownLineBreaksToggle),...['user','assistant'].map(role=>React.createElement('article',{className:'message '+role,key:role},React.createElement(MessageContent,{markdown:true,content:${JSON.stringify(content)}}))))`;
       const html = `<!doctype html><html lang="ja"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head><body><div id="root"></div><script>${mock}</script><script type="module">
         import React from 'react';import {createRoot} from 'react-dom/client';
-        import {MarkdownPreferencesProvider} from '/src/MarkdownPreferences.tsx';
+        import {MarkdownPreferencesProvider,MarkdownLineBreaksToggle} from '/src/MarkdownPreferences.tsx';
         import {Settings} from '/src/Settings.tsx';
         import {MessageContent} from '/src/MessageContent.tsx';
         import {Workspace} from '/src/Workspace.tsx';import '/src/styles.css';
@@ -130,12 +130,12 @@ try {
     await page.evaluate('window.__leaving = true');
     await page.send('Page.reload');
     await page.wait(
-      'window.__leaving !== true && document.querySelector("#markdown-breaks-setting")'
+      'window.__leaving !== true && document.querySelector(".workspace-markdown-option input")'
     );
   };
   const change = async (value) => {
     await page.evaluate(
-      `(()=>{const select=document.querySelector('#markdown-breaks-setting');select.focus();select.value=${JSON.stringify(value)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`
+      `(()=>{const select=document.querySelector('.workspace-markdown-option input');select.focus();if(select.checked !== ${value === 'on'})select.click();})()`
     );
   };
   for (const width of [1440, 390]) {
@@ -150,7 +150,17 @@ try {
     await page.evaluate('localStorage.clear()');
     await reload();
     await page.wait(
-      'document.querySelector("#markdown-breaks-setting")?.value==="on" && document.querySelectorAll("article.message br").length===2'
+      'document.querySelector(".workspace-markdown-option input")?.checked===true && document.querySelectorAll("article.message br").length===2'
+    );
+    assert.equal(
+      await page.evaluate('document.querySelector(\".settings-page .workspace-markdown-option\")'),
+      null
+    );
+    assert.equal(
+      await page.evaluate(
+        "document.querySelector('.settings-page').textContent.includes('Markdownの改行をそのまま表示')"
+      ),
+      false
     );
     assert.equal(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     const shot = await page.send('Page.captureScreenshot', { format: 'png' });
@@ -160,7 +170,7 @@ try {
     assert.equal(await page.evaluate('localStorage.getItem("xangi-markdown-breaks")'), 'false');
     await reload();
     await page.wait(
-      'document.querySelector("#markdown-breaks-setting")?.value==="off" && document.querySelectorAll("article.message").length===2'
+      'document.querySelector(".workspace-markdown-option input")?.checked===false && document.querySelectorAll("article.message").length===2'
     );
     assert.equal(await page.evaluate('document.querySelectorAll("article.message br").length'), 0);
     await change('on');
@@ -212,10 +222,10 @@ try {
     );
     await change('off');
     await page.wait(
-      'document.querySelector("#display [role=status]") && document.querySelectorAll("article.message br").length===0'
+      'document.querySelector(".workspace-markdown-preferences [role=status]") && document.querySelectorAll("article.message br").length===0'
     );
     await reload();
-    await page.wait('document.querySelector("#markdown-breaks-setting")?.value==="on"');
+    await page.wait('document.querySelector(".workspace-markdown-option input")?.checked===true');
     console.log(
       'PASS width',
       width,

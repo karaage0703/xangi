@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { ApiError, getJson, requestJson, workspaceFileUrl } from './api';
 import { AppTopbar } from './AppTopbar';
+import { MarkdownLineBreaksToggle } from './MarkdownPreferences';
 import {
   lineSelection,
   workspaceParentPath,
@@ -446,7 +447,7 @@ export function Workspace() {
                   event.currentTarget.open = false;
               }}
             >
-              <summary title="並び替えとタグの絞り込み">
+              <summary title="並び替え・Markdownの改行・タグの絞り込み">
                 表示{tagFilter ? ' · 絞り込み中' : ''}
               </summary>
               <div className="workspace-file-controls">
@@ -470,6 +471,7 @@ export function Workspace() {
                 >
                   {sortDirection === 'asc' ? '昇順' : '降順'}
                 </button>
+                <MarkdownLineBreaksToggle />
                 <label htmlFor="workspace-tag">タグ</label>
                 <select
                   id="workspace-tag"

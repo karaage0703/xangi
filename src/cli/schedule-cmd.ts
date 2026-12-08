@@ -403,6 +403,9 @@ export async function scheduleCmd(
   flags: Record<string, string>,
   scheduler?: Scheduler
 ): Promise<string> {
+  if (scheduler?.executionOnly || process.env.XANGI_AGENT_CONNECTION_ID) {
+    throw new ValidationError('予定は本体のWeb「予定」から管理してください');
+  }
   switch (command) {
     case 'schedule_list':
       return scheduleList(scheduler);

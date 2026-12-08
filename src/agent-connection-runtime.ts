@@ -45,7 +45,7 @@ import { AgentRunStore } from './agent-runs.js';
 import { agentConnectionMonitor } from './agent-connection-monitor.js';
 import { readEnvFile } from './env-file.js';
 
-/** Each transport gets its own sessions, tools, scheduler and platform globals. */
+/** Each transport gets its own sessions, tools and platform globals. The parent owns schedules. */
 export function connectionEnvironment(
   connection: AgentConnection,
   dataDir: string,

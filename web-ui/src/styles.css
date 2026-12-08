@@ -2692,6 +2692,24 @@ details.settings-card[open] > summary::before {
   cursor: pointer;
 }
 
+.workspace-markdown-preferences {
+  grid-column: 1 / -1;
+}
+
+.workspace-file-controls .workspace-markdown-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.workspace-markdown-preferences p {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: var(--xangi-font-caption);
+}
+
 .workspace-file-list {
   padding: 8px;
 }
@@ -5388,6 +5406,10 @@ video.media-preview {
   flex: 1;
   min-height: 44px;
   margin-top: 4px;
+}
+
+.schedule-preview {
+  overflow-wrap: anywhere;
 }
 
 .schedule-form-actions {

@@ -69,6 +69,28 @@ describe('Local LLM xangi tools by platform', () => {
     expect(toolNames).not.toContain('web_history');
   });
 
+  it('forwards the Discord reply target as a string CLI flag', async () => {
+    const tool = getXangiTools('discord').find((candidate) => candidate.name === 'discord_send')!;
+    const replyTo = '234567890123456789';
+    expect(tool.parameters.properties['reply-to'].type).toBe('string');
+    await tool.execute(
+      { channel: '123456789012345678', message: 'Hello', 'reply-to': replyTo },
+      { workspace: '/workspace' }
+    );
+
+    expect(vi.mocked(execFile).mock.calls.at(-1)?.[1]).toEqual(
+      expect.arrayContaining(['discord_send', '--reply-to', replyTo])
+    );
+    const callsBefore = vi.mocked(execFile).mock.calls.length;
+    await expect(
+      tool.execute(
+        { channel: '123456789012345678', message: 'Hello', 'reply-to': '' },
+        { workspace: '/workspace' }
+      )
+    ).resolves.toMatchObject({ success: false });
+    expect(vi.mocked(execFile)).toHaveBeenCalledTimes(callsBefore);
+  });
+
   it.each(['slack_send', 'slack_edit', 'slack_delete'])(
     '%s forwards the explicit identity without exposing the user credential to the CLI',
     async (name) => {

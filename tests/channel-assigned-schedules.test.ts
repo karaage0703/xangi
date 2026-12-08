@@ -132,6 +132,18 @@ it.each(['discord', 'slack'] as const)(
     expect(send).not.toHaveBeenCalled();
     expect(postMessage).not.toHaveBeenCalled();
     expect(runStream).not.toHaveBeenCalled();
+    // The parent can delegate a schedule even when only the dedicated Bot is connected.
+    const parent = new Scheduler(join(root, 'state'), { quiet: true });
+    const parentSchedule = parent.add({ ...schedule, type: 'startup' });
+    await parent.runNow(parentSchedule.id);
+    expect(relay).toHaveBeenLastCalledWith(
+      agents[1].id,
+      platform,
+      schedule.message,
+      'channel-a',
+      parentSchedule,
+      undefined
+    );
     // An Agent without dedicated transport still runs with its own instructions/workspace.
     unregister();
     unregister = undefined;

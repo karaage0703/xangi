@@ -47,46 +47,27 @@ export function useMarkdownPreferences() {
   return useContext(MarkdownPreferencesContext);
 }
 
-export function MarkdownDisplaySettings() {
+export function MarkdownLineBreaksToggle() {
   const { lineBreaks, setLineBreaks } = useMarkdownPreferences();
   const [saveFailed, setSaveFailed] = useState(false);
 
   return (
-    <section
-      id="display"
-      className="settings-card"
-      aria-labelledby="settings-display-title"
-      tabIndex={-1}
-    >
-      <div className="settings-card-heading">
-        <div>
-          <h2 id="settings-display-title">表示</h2>
-          <p>このブラウザに保存し、チャットとファイルプレビューに即時反映します。</p>
-        </div>
-      </div>
-      <div className="settings-row">
-        <div>
-          <label htmlFor="markdown-breaks-setting">Markdownの改行をそのまま表示</label>
-          <p id="markdown-breaks-description">
-            ON（既定）では1回の改行も表示します。OFFでは段落内の改行を空白として表示します。
-            コードブロックや原文は変わりません。
-          </p>
-        </div>
-        <select
-          id="markdown-breaks-setting"
-          aria-describedby="markdown-breaks-description"
-          value={lineBreaks ? 'on' : 'off'}
-          onChange={(event) => setSaveFailed(!setLineBreaks(event.target.value === 'on'))}
-        >
-          <option value="on">ON</option>
-          <option value="off">OFF</option>
-        </select>
-      </div>
+    <div className="workspace-markdown-preferences">
+      <label className="workspace-markdown-option">
+        <input
+          type="checkbox"
+          checked={lineBreaks}
+          aria-describedby="workspace-markdown-breaks-description"
+          onChange={(event) => setSaveFailed(!setLineBreaks(event.target.checked))}
+        />
+        Markdownの改行をそのまま表示
+      </label>
+      <p id="workspace-markdown-breaks-description">
+        このブラウザに保存し、チャットにも共通で反映します。
+      </p>
       {saveFailed ? (
-        <p className="settings-status error" role="status">
-          このブラウザに保存できません。現在の画面にのみ反映しています。
-        </p>
+        <p role="status">このブラウザに保存できません。現在の画面にのみ反映しています。</p>
       ) : null}
-    </section>
+    </div>
   );
 }

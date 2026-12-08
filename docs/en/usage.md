@@ -560,7 +560,7 @@ The persistent system prompt does not embed every command example. When the AI n
 | `xangi tool web_history [--session <id>] [--count N]`                            | Web Chat current pane history (auto-resolves from `XANGI_CHANNEL_ID=web-chat:<id>`)                                         |
 | `xangi tool web_status`                                                          | Get Web UI URLs, bind/port settings, and Chat/Workspace HTTP status for the running instance as JSON                        |
 | `xangi tool slack_history [--channel <id>] [--count N]`                          | Slack current channel history (auto-resolves from `XANGI_CHANNEL_ID=<channel>`)                                             |
-| `xangi tool discord_send --channel <ID> --message "text"`                        | Send a message                                                                                                              |
+| `xangi tool discord_send --channel <ID> --message "text" [--reply-to <message-id>]` | Send a message or reply                                                                                                     |
 | `xangi tool discord_channels --guild <ID>`                                       | List channels                                                                                                               |
 | `xangi tool discord_search --channel <ID> --keyword "text"`                      | Search messages                                                                                                             |
 | `xangi tool discord_edit --channel <ID> --message-id <ID> --content "text"`      | Edit a message                                                                                                              |
@@ -588,6 +588,9 @@ xangi tool discord_message --channel 1234567890 --message-id 111222333  # get th
 # Send a message to another channel
 xangi tool discord_send --channel 1234567890 --message "Work completed!"
 
+# Reply to an existing message (use the original channel or thread ID)
+xangi tool discord_send --channel 123456789012345678 --message "Thank you!" --reply-to 234567890123456789
+
 # List channels
 xangi tool discord_channels --guild 9876543210
 
@@ -601,7 +604,9 @@ xangi tool slack_channels --types public_channel,private_channel --limit 100
 xangi tool slack_search --channel C01234567 --keyword "PR" --count 15
 ```
 
-If `--channel` is omitted while running inside xangi, the current channel ID is used automatically. When running the CLI standalone, `--channel` is required.
+`discord_send` requires `--channel`. To reply, the bot needs permission to read message history and to send messages in the target channel or thread. A missing reply target causes an error. For long messages sent in chunks, the first chunk carries the reply.
+
+For commands where `--channel` is optional, such as history, xangi uses the current channel when the flag is omitted. When running the CLI standalone, `--channel` is required.
 
 ```bash
 # Edit and delete messages
@@ -901,7 +906,7 @@ Use case: run multiple xangi instances (e.g. xangi-prod=Claude / xangi-dev=Local
 #### Constraints / Known Limitations
 
 - Responding to bot messages still requires the normal gate: **mention / DM / channel enabled via `/autoreply`**. Whitelisting a bot via `RESPOND_TO_BOTS` does not make it reply across all channels. To test bot-to-bot replies, enable `/autoreply` in the test channel.
-- `xangi tool discord_send` always sends with `allowed_mentions: { parse: [] }` to suppress notifications. As a result, mentions (`<@user_id>` / `<@&role_id>` / `@everyone`) embedded in messages sent via `xangi tool` are _not_ parsed into `message.mentions` on the receiving side (Discord-spec behaviour). Mention-based triggers from another bot using `xangi tool discord_send` will therefore not fire.
+- `xangi tool discord_send` leaves `allowed_mentions.parse` empty to suppress mentions in the message body and also suppresses the reply's author mention. As a result, mentions (`<@user_id>` / `<@&role_id>` / `@everyone`) embedded in messages sent via `xangi tool` are _not_ parsed into `message.mentions` on the receiving side (Discord-spec behaviour). Mention-based triggers from another bot using `xangi tool discord_send` will therefore not fire.
 - Lifting that mention suppression would require an opt-in flag on `xangi tool discord_send` (out of scope of this feature).
 
 ### Message Split Separator
@@ -1752,7 +1757,7 @@ While an attachment is transferring, desktop and mobile show its name, position 
 
 Web Chat uses React + Vite and supports new conversations, paged session search, up to eight restored panes, paged history, Markdown, edit/delete/copy actions, attachments, stop and timeout extension, reply suggestions, and the slash-command/skill GUI. Both user messages and xangi replies are rendered as Markdown; editing and copying use the original text. When a Web or Discord conversation is stopped during a response, the partial response is retained in the conversation history. A compact status line below each pane shows the current model, the currently effective runner cwd for that Session, and context usage from the last completed turn. The cwd matches the workdir injected into each turn's runtime context; a `cd` performed only inside a one-off shell is not persistent. Unavailable values are omitted, and the path is truncated on narrow screens. Its shared navigation is Chat / Files / Schedules / Monitor; `/schedules` creates, edits, pauses, and deletes jobs for Web, Discord, Slack, and Telegram. Each Web run starts a fresh conversation and can be assigned to an optional Project. Clicking a session title opens it in the current pane; after adding an empty pane with `＋ Pane`, the same action displays a session there. Every message originating from Web, Discord, or Slack has a `/chat/<appSessionId>#message-<messageId>` link action. Opening it scrolls to and highlights that message. Pasting it into Discord or Slack connected to the same xangi instance quotes only that one message as untrusted data rather than instructions. HTTP directed requests store history and provider context in one regular Web session per source instance. For a Discord session, selecting `このDiscordで続ける` submits Web input directly to the shared execution service using the same conversation and provider context. After successful AI completion, the user text and attachments are posted to the original Discord channel or thread, followed by the answer and output files. Message headers distinguish `👤 ユーザー（Web）` (Web user) from `🤖 AI：<agent name>`. Without a selected agent, the working directory name is used. The connected Bot account remains the author; Web-only commands are unavailable. `Web会話として分岐` creates a separate Web session that inherits the source history. Slack sessions also support continuation in the original conversation using `このSlackで続ける`.
 
-Single Markdown line endings render as line breaks by default. In Settings, turn off **表示 → Markdownの改行をそのまま表示** (Display → Preserve Markdown line breaks) to restore standard soft-break rendering. This preference is saved for the same browser and origin, shared by chat (both user and AI messages) and file Markdown previews, and synchronized with other open tabs. Code blocks, explicit hard breaks, and original text used for editing and copying are preserved. If browser storage is blocked, a message explains that the change applies only to the current page.
+Single Markdown line endings render as line breaks by default. Toggle **Markdownの改行をそのまま表示** (Preserve Markdown line breaks) in the file list’s **表示** (Display) menu. Turn it off to restore standard soft-break rendering. This preference is saved for the same browser and origin, shared by chat (both user and AI messages) and file Markdown previews, and synchronized with other open tabs. Code blocks, explicit hard breaks, and original text used for editing and copying are preserved. If browser storage is blocked, a message explains that the change applies only to the current page.
 
 Directed requests use bearer-authenticated HTTP to URLs registered in `INTER_INSTANCE_CHAT_PEERS` by default. `INTER_INSTANCE_CHAT_ALLOWED_PEERS` accepts a comma-separated inbound allowlist; when unset or `*`, any instance holding the shared token is allowed.
 

@@ -188,6 +188,53 @@ describe('tool-server HTTP status codes', () => {
     expect(body.error).toContain('--message is required');
   });
 
+  it('routes a Discord reply from the CLI through the tool-server', async () => {
+    const originalFetch = globalThis.fetch;
+    const previousToken = process.env.DISCORD_TOKEN;
+    const channelId = '123456789012345678';
+    const messageId = '234567890123456789';
+    const discordUrl = `https://discord.com/api/v10/channels/${channelId}/messages`;
+    const discordFetch = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+      expect(init?.headers).toMatchObject({ Authorization: 'Bot test-token' });
+      expect(JSON.parse(String(init?.body))).toEqual({
+        content: 'Thank you!',
+        allowed_mentions: { parse: [], replied_user: false },
+        message_reference: { message_id: messageId, fail_if_not_exists: true },
+      });
+      return Response.json({});
+    });
+    process.env.DISCORD_TOKEN = 'test-token';
+    globalThis.fetch = (input, init) =>
+      String(input).startsWith(`${serverUrl}/`)
+        ? originalFetch(input, init)
+        : discordFetch(input, init);
+
+    try {
+      await expect(
+        runToolCommand(
+          [
+            'discord_send',
+            '--channel',
+            channelId,
+            '--message',
+            'Thank you!',
+            '--reply-to',
+            messageId,
+          ],
+          { env: { XANGI_TOOL_SERVER: serverUrl, XANGI_PLATFORM: 'discord' } }
+        )
+      ).resolves.toContain('1 chunk(s)');
+      expect(discordFetch).toHaveBeenCalledExactlyOnceWith(
+        discordUrl,
+        expect.objectContaining({ method: 'POST' })
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previousToken === undefined) delete process.env.DISCORD_TOKEN;
+      else process.env.DISCORD_TOKEN = previousToken;
+    }
+  });
+
   it('routes an explicit user post from the CLI through the tool-server', async () => {
     const originalFetch = globalThis.fetch;
     const previousToken = process.env.SLACK_USER_TOKEN;

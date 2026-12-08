@@ -10,7 +10,6 @@ import {
 import { TeamSettings } from './TeamSettings';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AppTopbar } from './AppTopbar';
-import { MarkdownDisplaySettings } from './MarkdownPreferences';
 import { getJson, getJsonWithTimeout, requestJson } from './api';
 import { ConfirmDialog } from './ConfirmDialog';
 import { DirectoryPicker } from './DirectoryPicker';
@@ -529,7 +528,6 @@ export function Settings() {
         <header className="settings-header">
           <h1>設定</h1>
           <nav className="settings-section-links" aria-label="設定項目">
-            <a href="#display">表示</a>
             {settings && (
               <>
                 <a href="#workspaces">ワークスペース</a>
@@ -541,10 +539,6 @@ export function Settings() {
             )}
           </nav>
         </header>
-
-        <div className="settings-sections">
-          <MarkdownDisplaySettings />
-        </div>
 
         {loading ? <p className="settings-status">設定を読み込んでいます…</p> : null}
         {error ? (

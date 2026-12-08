@@ -3613,6 +3613,49 @@ describe('web-chat HTTP API', () => {
     expect(scheduler.get(schedule.id)?.enabled).toBe(false);
   });
 
+  it('previews the channel assignee and next run from the central schedule store', async () => {
+    const agentResponse = await fetch(`${baseUrl}/api/agents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'News worker' }),
+    });
+    expect(agentResponse.status).toBe(201);
+    const { agent } = await agentResponse.json();
+    await changeChannelAgent('discord', 'news-channel', agent.id);
+    destinationLabelResolverRef.current = () => '#news';
+    const preview = await fetch(
+      `${baseUrl}/api/schedules/preview?platform=discord&channelId=news-channel`
+    );
+    expect(await preview.json()).toMatchObject({
+      assigneeLabel: 'News worker',
+      destinationLabel: '#news',
+    });
+    const missingDestination = await fetch(`${baseUrl}/api/schedules/preview?platform=discord`);
+    expect(missingDestination.status).toBe(400);
+    const runAt = new Date(Date.now() + 60_000).toISOString();
+    const created = await fetch(`${baseUrl}/api/schedules`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        platform: 'discord',
+        channelId: 'news-channel',
+        type: 'once',
+        runAt,
+        message: 'Collect headlines',
+      }),
+    });
+    expect(created.status).toBe(201);
+    expect((await created.json()).schedule).toMatchObject({
+      channelId: 'news-channel',
+      assigneeLabel: 'News worker',
+      nextRunAt: runAt,
+    });
+    await changeChannelAgent('discord', 'news-channel', 'xangi:default');
+    const listed = await (await fetch(`${baseUrl}/api/schedules`)).json();
+    expect(listed.schedules[0].assigneeLabel).not.toBe('News worker');
+    expect(listed.schedules[0]).not.toHaveProperty('agentId');
+  });
+
   it('adds cached destination labels to schedule responses without replacing IDs', async () => {
     scheduler.add({
       type: 'cron',

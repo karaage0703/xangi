@@ -19,10 +19,12 @@ export function ScheduleDestination({
   platform,
   channelId,
   onChange,
+  onLabelChange,
 }: {
   platform: 'discord' | 'slack';
   channelId: string;
   onChange: (id: string) => void;
+  onLabelChange: (label: string) => void;
 }) {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [loading, setLoading] = useState(true);
@@ -57,6 +59,10 @@ export function ScheduleDestination({
       active = false;
     };
   }, [platform, revision]);
+
+  useEffect(() => {
+    onLabelChange(channels.find((channel) => channel.id === channelId)?.name || '');
+  }, [channels, channelId, onLabelChange]);
 
   // Keep destinations absent from the list (including threads) editable without replacing their ID.
   const manual = forceManual || Boolean(channelId && !channels.some((c) => c.id === channelId));
