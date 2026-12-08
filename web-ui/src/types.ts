@@ -79,6 +79,8 @@ export interface Schedule {
   label?: string;
   projectId?: string;
   destinationLabel?: string;
+  assigneeLabel?: string;
+  nextRunAt?: string;
 }
 
 export interface SchedulesResponse {

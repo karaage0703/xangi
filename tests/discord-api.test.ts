@@ -148,3 +148,84 @@ describe('discord_message', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('discord_send', () => {
+  const channelId = '123456789012345678';
+  const replyTo = '234567890123456789';
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    fetchMock.mockReset().mockImplementation(async () => Response.json({}));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('DISCORD_TOKEN', 'test-token');
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('sends a regular message when no reply target is provided', async () => {
+    await discordApi('discord_send', { channel: channelId, message: 'Hello' });
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      content: 'Hello',
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it('references the original message on the first chunk and suppresses the author mention', async () => {
+    const firstChunk = 'a'.repeat(2000);
+    await discordApi('discord_send', {
+      channel: channelId,
+      message: firstChunk + 'continued',
+      'reply-to': replyTo,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      `https://discord.com/api/v10/channels/${channelId}/messages`,
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      content: firstChunk,
+      allowed_mentions: { parse: [], replied_user: false },
+      message_reference: { message_id: replyTo, fail_if_not_exists: true },
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      content: 'continued',
+      allowed_mentions: { parse: [] },
+    });
+  });
+
+  it.each(['', 'true', 'https://discord.com/channels/1/2/3'])(
+    'rejects a malformed reply target (%j) before sending',
+    async (invalidTarget) => {
+      await expect(
+        discordApi('discord_send', {
+          channel: channelId,
+          message: 'Hello',
+          'reply-to': invalidTarget,
+        })
+      ).rejects.toThrow(ValidationError);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('stops sending when Discord rejects the reply target', async () => {
+    fetchMock.mockImplementationOnce(async () =>
+      Response.json({ message: 'Unknown Message', code: 10008 }, { status: 404 })
+    );
+
+    await expect(
+      discordApi('discord_send', {
+        channel: channelId,
+        message: 'a'.repeat(2001),
+        'reply-to': replyTo,
+      })
+    ).rejects.toThrow(/Unknown Message/);
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+});

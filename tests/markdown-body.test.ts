@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import MarkdownBody from '../web-ui/src/MarkdownBody.js';
 import {
-  MarkdownDisplaySettings,
+  MarkdownLineBreaksToggle,
   MarkdownPreferencesProvider,
 } from '../web-ui/src/MarkdownPreferences.js';
 
@@ -79,10 +79,10 @@ describe('MarkdownBody line breaks', () => {
   });
 
   it('offers a labeled setting independently of runtime API availability', () => {
-    const html = renderToStaticMarkup(createElement(MarkdownDisplaySettings));
-    expect(html).toContain('for="markdown-breaks-setting"');
-    expect(html).toContain('aria-describedby="markdown-breaks-description"');
-    expect(html).toContain('<option value="on" selected="">ON</option>');
+    const html = renderToStaticMarkup(createElement(MarkdownLineBreaksToggle));
+    expect(html).toContain('Markdownの改行をそのまま表示');
+    expect(html).toContain('aria-describedby="workspace-markdown-breaks-description"');
+    expect(html).toContain('type="checkbox"');
   });
 });
 

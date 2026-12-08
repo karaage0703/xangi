@@ -1,3 +1,4 @@
+import { resolveDiscordSettingsChannelId } from './discord/thread-context.js';
 import { createParentExtensionToolClient } from './agent-connection-extensions.js';
 import { installDedicatedAgentSettingsReceiver } from './agent-connection-settings.js';
 import { discoverBackendModels } from './backend-models.js';
@@ -86,6 +87,7 @@ async function main() {
   const destinationLabelResolverRef: {
     current?: (platform: Platform, destinationId: string) => string | undefined;
   } = {};
+  let discordScheduleSettingsChannelId: ((channelId: string) => string | undefined) | undefined;
   const settingsChannelListers: SettingsChannelListers = {};
   const externalChatUrlResolvers: ExternalChatUrlResolvers = {};
   const platformStartupTasks: Promise<void>[] = [];
@@ -181,8 +183,8 @@ async function main() {
   loadSettings();
   console.log(`[xangi] Self lifecycle permission: ${getSelfLifecyclePermission()}`);
 
-  // スケジューラを初期化（ワークスペースの .xangi を使用）
-  const scheduler = new Scheduler(dataDir);
+  // 専用Botは親から委譲された実行だけを担当する。
+  const scheduler = new Scheduler(dataDir, { executionOnly: connectionWorker });
 
   // セッション永続化を初期化
   initSessions(dataDir);
@@ -248,6 +250,8 @@ async function main() {
       slackRemoteInputRef,
       completionBridgeRefs,
       destinationLabelResolverRef,
+      discordScheduleSettingsChannelId: (channelId) =>
+        discordScheduleSettingsChannelId?.(channelId),
       settingsChannelListers,
       externalChatUrlResolvers,
       workspaceRegistry,
@@ -342,6 +346,10 @@ async function main() {
       // 受け取り、必要に応じて fetch() する。
       partials: [Partials.Message, Partials.Channel],
     });
+    discordScheduleSettingsChannelId = (channelId) => {
+      const channel = client.channels.cache.get(channelId);
+      return channel ? resolveDiscordSettingsChannelId(channelId, channel) : undefined;
+    };
     destinationLabelResolverRef.current = (platform, destinationId) =>
       platform === 'discord'
         ? resolveCachedDiscordDestinationLabel(client, destinationId)
@@ -496,7 +504,7 @@ async function main() {
   agentRunner.initializeDefaultRunner();
 
   // スケジューラの全ジョブを開始
-  scheduler.startAll(config.scheduler);
+  if (!connectionWorker) scheduler.startAll(config.scheduler);
   if (connectionWorker) {
     installAgentConnectionScheduleWorker(scheduler, config.discord.enabled ? 'discord' : 'slack');
     process.send?.({ type: 'agent-connection-ready' });

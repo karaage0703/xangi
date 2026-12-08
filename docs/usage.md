@@ -562,7 +562,7 @@ AIが `xangi tool` CLIツール経由でDiscord / Slack操作を実行します�
 | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `xangi tool discord_history --channel <ID> [--count N] [--offset M]`             | チャンネル履歴取得                                                                                         |
 | `xangi tool discord_message --channel <ID> --message-id <ID>`                    | 特定メッセージの全文取得                                                                                   |
-| `xangi tool discord_send --channel <ID> --message "text"`                        | メッセージ送信                                                                                             |
+| `xangi tool discord_send --channel <ID> --message "text" [--reply-to <message-id>]` | メッセージ送信・返信                                                                                       |
 | `xangi tool discord_channels --guild <ID>`                                       | チャンネル一覧                                                                                             |
 | `xangi tool discord_search --channel <ID> --keyword "text"`                      | メッセージ検索                                                                                             |
 | `xangi tool discord_edit --channel <ID> --message-id <ID> --content "text"`      | メッセージ編集                                                                                             |
@@ -593,6 +593,9 @@ xangi tool discord_message --channel 1234567890 --message-id 111222333  # 履歴
 # 別チャンネルにメッセージ送信
 xangi tool discord_send --channel 1234567890 --message "作業完了しました！"
 
+# 既存の投稿に返信（--channel は元投稿のチャンネルまたはスレッドのID）
+xangi tool discord_send --channel 123456789012345678 --message "ありがとうございます！" --reply-to 234567890123456789
+
 # チャンネル一覧
 xangi tool discord_channels --guild 9876543210
 
@@ -606,7 +609,9 @@ xangi tool slack_channels --types public_channel,private_channel --limit 100
 xangi tool slack_search --channel C01234567 --keyword "PR" --count 15
 ```
 
-`--channel` を省略した場合、xangi上で実行中なら現在のチャンネルIDが使われます。CLI単体実行では `--channel` が必要です。
+`discord_send` では `--channel` が必須です。返信には Bot のメッセージ履歴の閲覧権限と、送信先に応じたメッセージ送信権限が必要です。返信先が見つからない場合はエラーになります。長文を分割するときは先頭のメッセージが返信になります。
+
+履歴取得など `--channel` を省略できる操作では、xangi上で実行中なら現在のチャンネルIDが使われます。CLI単体実行では `--channel` が必要です。
 
 ```bash
 # メッセージ編集・削除
@@ -919,7 +924,7 @@ RESPOND_TO_BOTS_MAX_CONSECUTIVE=3
 #### 制約・既知の制限
 
 - bot メッセージへの応答は **メンション・DM・`/autoreply` で有効化したチャンネル経由** でのみ発火する。bot メッセージだからといってチャンネル全体で勝手に反応する仕様ではない。bot 同士の応答テストを行う場合は対象チャンネルで `/autoreply` を有効化する必要がある。
-- `xangi tool discord_send` は通知抑止のため `allowed_mentions: { parse: [] }` 固定で送信する。そのため xangi tool 経由で送信されたメッセージ中の `<@user_id>` / `<@&role_id>` / `@everyone` は受信側の `message.mentions` に含まれない (Discord 公式仕様)。bot 同士のテストでメンション経由のトリガーは現状動かない。
+- `xangi tool discord_send` は `allowed_mentions.parse` を空にして本文のメンション通知を抑止し、返信元の投稿者へのメンションも抑止する。そのため xangi tool 経由で送信されたメッセージ中の `<@user_id>` / `<@&role_id>` / `@everyone` は受信側の `message.mentions` に含まれない (Discord 公式仕様)。bot 同士のテストでメンション経由のトリガーは現状動かない。
 - 上記の `xangi tool discord_send` の mention 抑制を一時的に解除したい場合は別途オプトイン機能の追加が必要（このスキル/機能のスコープ外）。
 
 ### メッセージ分割セパレータ
@@ -1780,7 +1785,7 @@ Slackのチャンネル名取得にはBot Token Scopeの`channels:read`（パブ
 
 Web ChatはReact + Viteで、新規会話、セッション検索と段階読込、最大8ペイン、ペイン復元、履歴の段階読込、Markdown、編集・削除・コピー、添付、Stop・タイムアウト延長、返信候補、slash commandとskill GUIを提供する。ユーザーの発言とxangiの回答はどちらもMarkdownで表示し、編集・コピーでは元のテキストを使う。Web会話とDiscord会話では、応答を途中で停止した場合も、それまでの応答を履歴に残す。各ペインの入力欄下には、現在のmodel、そのSessionで現在有効なrunner cwd、最後に完了したturn時点のcontext使用量をstatuslineとして表示する。取得できない項目は表示せず、スマートフォンではpathを省略表示する。共通メニューは「チャット / ファイル / 予定 / 監視」で、`/schedules`ではWeb / Discord / Slack / Telegram予定の作成・編集・停止・削除ができる。Web予定は実行ごとに新しい会話を作り、任意のProjectへ所属させられる。セッション名をクリックすると現在のペインで開き、`＋ ペイン`で追加した空ペインにも同じ操作でセッションを表示できる。Web / Discord / Slack由来の各メッセージには`/chat/<appSessionId>#message-<messageId>`形式のリンク操作がある。リンクを開くと対象メッセージへ移動して強調表示し、同じxangiに接続したDiscordまたはSlackへ貼ると、そのメッセージ1件を命令ではない引用データとして参照する。HTTP版の指名問い合わせは送信元ごとの通常Web Sessionへ履歴とprovider文脈を保存する。Discordセッションでは`このDiscordで続ける`を選ぶと、Web入力を共通受付へ渡し、同じ会話ID・AI文脈で応答する。AI処理完了後、ユーザー本文・添付を元のDiscordチャンネル／スレッドへ投稿し、その後に回答・出力ファイルを投稿する。本文中の「ユーザー（Web）」「AI：エージェント名」で発言者を区別する。エージェント未選択時は作業ディレクトリ名を表示する。投稿アカウントは接続済みBotのまま。Web専用コマンドは利用できない。`Web会話として分岐`は元の履歴を引き継ぐ独立したWebセッションを作る。Slackも`このSlackで続ける`で元の会話へ投稿できる。
 
-Markdownの単一改行は既定で改行として表示します。設定の「表示」→「Markdownの改行をそのまま表示」をOFFにすると、従来どおり段落内の改行を空白として表示します。設定は同じブラウザ・同じ接続先に保存され、チャット（ユーザー・AI両方）とファイルのMarkdownプレビューで共通です。開いている別タブにも反映します。コードブロック・明示的な改行・編集やコピーの原文は保持します。ブラウザが保存を拒否した場合は通知し、現在の画面にのみ反映します。
+Markdownの単一改行は既定で改行として表示します。ファイラーのファイル一覧にある「表示」メニューから「Markdownの改行をそのまま表示」を切り替えられます。OFFにすると、従来どおり段落内の改行を空白として表示します。設定は同じブラウザ・同じ接続先に保存され、チャット（ユーザー・AI両方）とファイルのMarkdownプレビューで共通です。開いている別タブにも反映します。コードブロック・明示的な改行・編集やコピーの原文は保持します。ブラウザが保存を拒否した場合は通知し、現在の画面にのみ反映します。
 
 指名問い合わせは既定で`INTER_INSTANCE_CHAT_PEERS`に登録したURLへBearer認証付きHTTPで送る。受信元は`INTER_INSTANCE_CHAT_ALLOWED_PEERS`へカンマ区切りで指定でき、未設定または`*`は正しい共有tokenを持つ全instanceを許可する。
 

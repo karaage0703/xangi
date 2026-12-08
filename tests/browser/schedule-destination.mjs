@@ -27,9 +27,13 @@ window.fetch=async(url,init={})=>{
    if(window.__fail)return json({status:'unavailable',channels:[],message:'一覧取得テスト失敗'});
    return json({status:'available',channels:discord?[{id:'111',name:'#general',group:'Server A'},{id:'222',name:'#general',group:'Server B'}]:[{id:'C123',name:'#team'}]});
  }
+ if(String(url).startsWith('/api/schedules/preview?')){
+   const query=new URL(url,location.href).searchParams;
+   return json({assigneeLabel:query.get('channelId')==='111'?'News Agent':'チャンネル担当',destinationLabel:query.get('channelId')==='111'?'#general':undefined});
+ }
  if(url==='/api/schedules' && !init.method)return json({schedules,enabled:true,startupEnabled:true});
  if(String(url).startsWith('/api/schedules') && ['POST','PATCH'].includes(init.method)){
-   const body=JSON.parse(init.body);const schedule={...body,id:init.method==='PATCH'?String(url).split('/').at(-1):'s'+(++nextId),enabled:true,destinationLabel:body.channelId==='111'?'#general':undefined};schedules=[schedule];return json({schedule});
+   const body=JSON.parse(init.body);const schedule={...body,id:init.method==='PATCH'?String(url).split('/').at(-1):'s'+(++nextId),enabled:true,assigneeLabel:body.channelId==='111'?'News Agent':'チャンネル担当',nextRunAt:'2099-01-01T00:00:00.000Z',destinationLabel:body.channelId==='111'?'#general':undefined};schedules=[schedule];return json({schedule});
  }
  return json({});
 };
@@ -147,8 +151,10 @@ try {
     );
   const platform = 'form > label:first-child select';
   const channel = 'form > label:nth-child(2) select';
+  const waitToSave = () => wait('document.querySelector(".schedule-submit")?.disabled === false');
   const save = async () => {
     await change('textarea', 'テスト依頼');
+    await waitToSave();
     await click('予定を追加');
     await wait(
       'document.querySelector(".schedules-notice")?.textContent.includes("追加しました") && document.querySelector("form > label:first-child select").value === "web"'
@@ -178,7 +184,19 @@ try {
       /Server A.*Server B/s
     );
     await change(channel, '111');
+    assert.equal(
+      await evaluate('document.querySelector("form").textContent.includes("担当エージェント")'),
+      false
+    );
+    await wait(
+      'document.querySelector(".schedule-preview")?.textContent.includes("News Agent が #general に投稿")'
+    );
     await save();
+    assert.ok(!('agentId' in (await payload())));
+    assert.match(
+      await evaluate('document.querySelector(".schedule-row-meta").textContent'),
+      /#general.*担当 News Agent.*次回/s
+    );
     assert.equal((await payload()).channelId, '111');
     await evaluate('document.querySelector(".schedule-create > summary").click()');
     await click('編集');
@@ -187,6 +205,7 @@ try {
     );
     await change(channel, '__manual__');
     await change('input[placeholder="チャンネルまたはスレッドID"]', '999');
+    await waitToSave();
     await click('変更を保存');
     await wait(
       'document.querySelector(".schedules-notice")?.textContent.includes("更新しました") && document.querySelector("form > label:first-child select").value === "web"'
@@ -205,6 +224,7 @@ try {
     await wait('document.querySelector("form label:nth-child(2) select")?.value==="C123"');
     await change(channel, '__manual__');
     await change('input[placeholder^="チャンネルID または"]', 'C123:123.456');
+    await waitToSave();
     await click('変更を保存');
     await wait(
       'document.querySelector(".schedules-notice")?.textContent.includes("更新しました") && document.querySelector("form > label:first-child select").value === "web"'
@@ -229,6 +249,10 @@ try {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Home', code: 'Home' });
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home' });
     await change(channel, '111');
+    await wait(
+      'document.querySelector(".schedule-preview")?.textContent.includes("News Agent が #general に投稿")'
+    );
+    await evaluate('document.querySelector(".schedule-preview").scrollIntoView({block:"center"})');
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     const shot = await send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(dir + 'schedule-' + width + '.png', Buffer.from(shot.data, 'base64'));

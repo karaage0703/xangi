@@ -101,8 +101,11 @@ export const XANGI_CMD_HELP_ENTRIES: XangiCmdHelpEntry[] = [
   {
     name: 'discord_send',
     topic: 'discord',
-    summary: 'Send a message to another channel',
-    usage: 'xangi tool discord_send --channel <id> --message <text>',
+    summary: 'Send a message or reply in the specified Discord channel',
+    usage: 'xangi tool discord_send --channel <id> --message <text> [--reply-to <message-id>]',
+    notes: [
+      'Use the channel or thread containing the original message. Reply mentions are disabled.',
+    ],
   },
   {
     name: 'discord_channels',

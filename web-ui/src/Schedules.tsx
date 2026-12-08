@@ -6,7 +6,7 @@ import { ScheduleDestination } from './ScheduleDestination';
 import type { ProjectsResponse, Schedule, SchedulesResponse, WebProject } from './types';
 
 type ScheduleMode = 'once' | 'daily' | 'weekly' | 'cron' | 'startup';
-type SchedulePlatform = 'web' | 'discord' | 'slack' | 'telegram';
+type SchedulePlatform = Schedule['platform'];
 type ScheduleFilter = 'all' | SchedulePlatform;
 
 const PLATFORM_OPTIONS: Array<{ value: SchedulePlatform; label: string }> = [
@@ -14,6 +14,7 @@ const PLATFORM_OPTIONS: Array<{ value: SchedulePlatform; label: string }> = [
   { value: 'discord', label: 'Discord' },
   { value: 'slack', label: 'Slack' },
   { value: 'telegram', label: 'Telegram' },
+  { value: 'line', label: 'LINE' },
 ];
 
 const WEEKDAYS = [
@@ -73,6 +74,11 @@ function destinationLabel(schedule: Schedule, projectNames: Map<string, string>)
     : '新しい会話';
 }
 
+interface SchedulePreview {
+  assigneeLabel: string;
+  destinationLabel?: string;
+}
+
 function schedulePayload(input: {
   mode: ScheduleMode;
   platform: SchedulePlatform;
@@ -85,43 +91,25 @@ function schedulePayload(input: {
   weekday: string;
   expression: string;
 }) {
-  const [hour = '0', minute = '0'] = input.time.split(':');
+  const destination = {
+    platform: input.platform,
+    channelId: input.channelId,
+    projectId: input.platform === 'web' ? input.projectId : undefined,
+    label: input.label,
+    message: input.message,
+  };
   if (input.mode === 'once') {
-    return {
-      platform: input.platform,
-      channelId: input.channelId,
-      projectId: input.platform === 'web' ? input.projectId : undefined,
-      type: 'once',
-      runAt: new Date(input.runAt).toISOString(),
-      label: input.label,
-      message: input.message,
-    };
+    return { ...destination, type: 'once', runAt: new Date(input.runAt).toISOString() };
   }
-  if (input.mode === 'startup') {
-    return {
-      platform: input.platform,
-      channelId: input.channelId,
-      projectId: input.platform === 'web' ? input.projectId : undefined,
-      type: 'startup',
-      label: input.label,
-      message: input.message,
-    };
-  }
+  if (input.mode === 'startup') return { ...destination, type: 'startup' };
+  const [hour = '0', minute = '0'] = input.time.split(':');
   const expression =
     input.mode === 'daily'
       ? `${Number(minute)} ${Number(hour)} * * *`
       : input.mode === 'weekly'
         ? `${Number(minute)} ${Number(hour)} * * ${input.weekday}`
         : input.expression;
-  return {
-    platform: input.platform,
-    channelId: input.channelId,
-    projectId: input.platform === 'web' ? input.projectId : undefined,
-    type: 'cron',
-    expression,
-    label: input.label,
-    message: input.message,
-  };
+  return { ...destination, type: 'cron', expression };
 }
 
 export function timingForm(schedule: Schedule): {
@@ -184,6 +172,13 @@ export function Schedules() {
   const [mode, setMode] = useState<ScheduleMode>('once');
   const [channelId, setChannelId] = useState('');
   const [projectId, setProjectId] = useState('');
+  const [selectedChannelLabel, setSelectedChannelLabel] = useState('');
+  const [preview, setPreview] = useState<{
+    query: string;
+    value?: SchedulePreview;
+    error?: string;
+  }>();
+  const [previewRevision, setPreviewRevision] = useState(0);
   const [label, setLabel] = useState('');
   const [prompt, setPrompt] = useState('');
   const [runAt, setRunAt] = useState(initialRunAt);
@@ -231,6 +226,33 @@ export function Schedules() {
     [filter, schedules]
   );
   const activeCount = schedules.filter((schedule) => schedule.enabled).length;
+  const previewQuery =
+    platform === 'web' || channelId.trim()
+      ? new URLSearchParams({ platform, channelId: channelId.trim() }).toString()
+      : '';
+  const currentPreview = preview?.query === previewQuery ? preview : undefined;
+  const previewDestination =
+    platform === 'web'
+      ? projectNames.get(projectId) || '新しい会話'
+      : currentPreview?.value?.destinationLabel || selectedChannelLabel || channelId.trim();
+
+  useEffect(() => {
+    if (!previewQuery) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void getJson<SchedulePreview>(`/api/schedules/preview?${previewQuery}`)
+        .then((value) => {
+          if (active) setPreview({ query: previewQuery, value });
+        })
+        .catch((error: unknown) => {
+          if (active) setPreview({ query: previewQuery, error: String(error) });
+        });
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [previewQuery, previewRevision]);
 
   const resetForm = () => {
     setEditingId('');
@@ -238,6 +260,7 @@ export function Schedules() {
     setMode('once');
     setChannelId('');
     setProjectId('');
+    setSelectedChannelLabel('');
     setLabel('');
     setPrompt('');
     setRunAt(initialRunAt());
@@ -248,7 +271,7 @@ export function Schedules() {
 
   const submitSchedule = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if ((platform !== 'web' && !channelId.trim()) || !prompt.trim() || saving) return;
+    if (!currentPreview?.value || !prompt.trim() || saving) return;
     setSaving(true);
     setMessage('');
     try {
@@ -289,7 +312,7 @@ export function Schedules() {
   const edit = (schedule: Schedule) => {
     const timing = timingForm(schedule);
     setEditingId(schedule.id);
-    setPlatform(schedule.platform as SchedulePlatform);
+    setPlatform(schedule.platform);
     setChannelId(schedule.platform === 'web' ? '' : schedule.channelId);
     setProjectId(schedule.projectId || '');
     setLabel(schedule.label || '');
@@ -414,6 +437,7 @@ export function Schedules() {
                     setPlatform(event.target.value as SchedulePlatform);
                     setChannelId('');
                     setProjectId('');
+                    setSelectedChannelLabel('');
                   }}
                 >
                   {PLATFORM_OPTIONS.map((option) => (
@@ -443,6 +467,7 @@ export function Schedules() {
                   platform={platform}
                   channelId={channelId}
                   onChange={setChannelId}
+                  onLabelChange={setSelectedChannelLabel}
                 />
               ) : (
                 <label>
@@ -537,10 +562,31 @@ export function Schedules() {
                   placeholder="今日の予定と重要な連絡を確認して報告して"
                 />
               </label>
+              {previewQuery && (
+                <div className="schedule-preview" aria-live="polite">
+                  {currentPreview?.value?.assigneeLabel
+                    ? platform === 'web'
+                      ? `${currentPreview.value.assigneeLabel} が「${previewDestination}」で実行`
+                      : `${currentPreview.value.assigneeLabel} が ${previewDestination} に投稿`
+                    : currentPreview?.error || '担当と送信先を確認中…'}
+                  {currentPreview?.error && (
+                    <button
+                      type="button"
+                      className="button"
+                      onClick={() => {
+                        setPreview(undefined);
+                        setPreviewRevision((revision) => revision + 1);
+                      }}
+                    >
+                      再試行
+                    </button>
+                  )}
+                </div>
+              )}
               <div className="schedule-form-actions">
                 <button
                   className="button primary schedule-submit"
-                  disabled={saving || (platform !== 'web' && !channelId.trim())}
+                  disabled={saving || !currentPreview?.value}
                 >
                   {saving ? '保存中…' : editingId ? '変更を保存' : '予定を追加'}
                 </button>
@@ -564,6 +610,7 @@ export function Schedules() {
                     ['discord', 'Discord'],
                     ['slack', 'Slack'],
                     ['telegram', 'Telegram'],
+                    ['line', 'LINE'],
                   ] as const
                 ).map(([value, text]) => (
                   <button
@@ -600,6 +647,18 @@ export function Schedules() {
                         <span>{timingLabel(schedule)}</span>
                         <span>{platformLabel(schedule.platform)}</span>
                         <span>{destinationLabel(schedule, projectNames)}</span>
+                        <span>担当 {schedule.assigneeLabel}</span>
+                        <span>
+                          次回{' '}
+                          {schedule.nextRunAt
+                            ? formatDateTime(schedule.nextRunAt)
+                            : schedule.enabled &&
+                                schedulerEnabled &&
+                                startupEnabled &&
+                                schedule.type === 'startup'
+                              ? '次の起動時'
+                              : '—'}
+                        </span>
                       </div>
                     </div>
                     <div className="schedule-row-actions">

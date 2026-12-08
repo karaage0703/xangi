@@ -188,6 +188,33 @@ describe('Scheduler', () => {
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it('leaves schedule storage and timers to the parent in execution-only mode', async () => {
+    const input = {
+      type: 'startup',
+      message: 'Parent-owned task',
+      channelId: 'channel',
+      platform: 'discord',
+    } as const;
+    const schedule = scheduler.add(input);
+    const file = join(tmpDir, 'schedules.json');
+    const before = readFileSync(file, 'utf8');
+    const worker = new Scheduler(tmpDir, { executionOnly: true });
+    const runner = vi.fn(async () => 'done');
+    try {
+      worker.registerAgentRunner('discord', runner);
+      worker.startAll();
+      expect(worker.list()).toEqual([]);
+      expect(runner).not.toHaveBeenCalled();
+      expect(() => worker.add(input)).toThrow('本体のWeb');
+      expect(readFileSync(file, 'utf8')).toBe(before);
+      expect(
+        await worker.getAgentRunner('discord')!(input.message, input.channelId, schedule)
+      ).toBe('done');
+    } finally {
+      worker.stopAll();
+    }
+  });
+
   it('should add a cron schedule', () => {
     const schedule = scheduler.add({
       type: 'cron',

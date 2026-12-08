@@ -112,6 +112,7 @@ async function workspaceCommand(
 function scheduleCommand(channel: string, args: string[], deps: SlackCommandDependencies): string {
   const scheduler = deps.scheduler;
   if (!scheduler) throw new Error('この環境ではスケジューラを利用できません');
+  if (scheduler.executionOnly) throw new Error('予定は本体のWeb「予定」から管理してください');
   const action = args[0] || 'list';
   if (action === 'list' && args.length <= 1)
     return formatScheduleList(scheduler.list(undefined, 'slack'), deps.config.scheduler);

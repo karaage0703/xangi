@@ -275,8 +275,12 @@ async function discordSend(
 ): Promise<string> {
   const channelId = flags['channel'];
   const message = flags['message'];
+  const replyTo = flags['reply-to'];
   if (!channelId) throw new ValidationError('--channel is required');
   if (!message) throw new ValidationError('--message is required');
+  if (replyTo !== undefined && !/^[1-9][0-9]{0,19}$/.test(replyTo)) {
+    throw new ValidationError('--reply-to requires a Discord message ID');
+  }
 
   // 2000文字制限に合わせて分割送信
   const chunks: string[] = [];
@@ -284,14 +288,16 @@ async function discordSend(
     chunks.push(message.slice(i, i + MAX_MESSAGE_LENGTH));
   }
 
-  for (const chunk of chunks) {
+  for (const [index, chunk] of chunks.entries()) {
+    const reply = index === 0 ? replyTo : undefined;
     await discordFetch(
       `/channels/${channelId}/messages`,
       {
         method: 'POST',
         body: JSON.stringify({
           content: chunk,
-          allowed_mentions: { parse: [] },
+          allowed_mentions: reply ? { parse: [], replied_user: false } : { parse: [] },
+          ...(reply && { message_reference: { message_id: reply, fail_if_not_exists: true } }),
         }),
       },
       tracker

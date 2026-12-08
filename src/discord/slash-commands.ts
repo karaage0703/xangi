@@ -583,9 +583,11 @@ async function handleScheduleCommand(
   scheduler: Scheduler,
   schedulerConfig?: { enabled: boolean; startupEnabled: boolean }
 ): Promise<void> {
-  if (schedulerConfig?.enabled === false) {
+  if (scheduler.executionOnly || schedulerConfig?.enabled === false) {
     await interaction.reply({
-      content: 'この機能は管理者により無効化されています',
+      content: scheduler.executionOnly
+        ? '予定は本体のWeb「予定」から管理してください'
+        : 'この機能は管理者により無効化されています',
       ephemeral: true,
     });
     return;

@@ -128,16 +128,22 @@ const discordMessageHandler: ToolHandler = {
 
 const discordSendHandler: ToolHandler = {
   name: 'discord_send',
-  description: 'Send a message to the specified channel.',
+  description: 'Send a message or reply in the specified Discord channel.',
   parameters: {
     type: 'object',
     properties: {
       channel: { type: 'string', description: 'Channel ID' },
       message: { type: 'string', description: 'Message to send' },
+      'reply-to': { type: 'string', description: 'Optional message ID in the specified channel' },
     },
     required: ['channel', 'message'],
   },
-  execute: commandExecutor('discord_send', ['channel', 'message']),
+  async execute(args) {
+    if (args['reply-to'] === '') {
+      return { success: false, output: '', error: '--reply-to requires a Discord message ID' };
+    }
+    return runFlagCommand('discord_send', args, ['channel', 'message', 'reply-to']);
+  },
 };
 
 const discordChannelsHandler: ToolHandler = {

@@ -84,6 +84,8 @@ with sync_playwright() as pw:
             page.keyboard.press('Tab')
             expect(page.get_by_role('button', name='昇順に変更')).to_be_focused()
             page.keyboard.press('Tab')
+            expect(page.get_by_role('checkbox', name='Markdownの改行をそのまま表示')).to_be_focused()
+            page.keyboard.press('Tab')
             expect(page.get_by_label('タグで絞り込み')).to_be_focused()
             page.keyboard.press('Tab')
             expect(menu).not_to_have_attribute('open', '')

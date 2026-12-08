@@ -186,10 +186,10 @@ import {
   hasUsableModelForEffort,
   supportsEffort,
 } from './backend-effort.js';
-import { ScheduleRunError, type Platform, type Scheduler } from './scheduler.js';
+import { ScheduleRunError, type Platform, type Schedule, type Scheduler } from './scheduler.js';
 import {
   parseWebScheduleInput,
-  scheduleForWebResponse,
+  parseWebScheduleDestination,
   WEB_SCHEDULE_NEW_SESSION_ID,
 } from './web-schedules.js';
 import type { Skill } from './skills.js';
@@ -378,6 +378,7 @@ interface WebChatOptions {
   config?: Config;
   resolver?: BackendResolver;
   scheduler?: Scheduler;
+  discordScheduleSettingsChannelId?: (channelId: string) => string | undefined;
   destinationLabelResolverRef?: {
     current?: (platform: Platform, destinationId: string) => string | undefined;
   };
@@ -1185,8 +1186,47 @@ ${delegatedTeam.prompt}`
 
   const scheduleInputFromBody = (body: Record<string, unknown>) =>
     parseWebScheduleInput(body, (projectId) => resolveProject(projectId)?.id);
-  const scheduleForResponse = (schedule: Parameters<typeof scheduleForWebResponse>[0]) =>
-    scheduleForWebResponse(schedule, options.destinationLabelResolverRef?.current);
+  const scheduleDestination = ({
+    platform,
+    channelId,
+  }: Pick<Schedule, 'platform' | 'channelId'>) => {
+    const destinationLabel = options.destinationLabelResolverRef?.current?.(platform, channelId);
+    const defaultLabel = webProjects.defaultAgent().name;
+    let assigneeLabel = defaultLabel;
+    try {
+      if (platform === 'discord') {
+        const settingsChannel = options.discordScheduleSettingsChannelId?.(channelId);
+        const directAgent = channelAgent('discord', channelId);
+        const hasDirectBot = options.connectionRoutes?.some(
+          (route) => route.platform === 'discord' && route.agentId === directAgent?.id
+        );
+        if (!settingsChannel && !directAgent && options.discordScheduleSettingsChannelId) {
+          assigneeLabel = 'チャンネル担当（実行時に確認）';
+        } else {
+          const agent =
+            settingsChannel && settingsChannel !== channelId && !hasDirectBot
+              ? channelAgent('discord', settingsChannel)
+              : directAgent;
+          assigneeLabel = agent?.name ?? defaultLabel;
+        }
+      } else if (platform === 'slack') {
+        assigneeLabel = channelAgent('slack', channelId.split(':', 1)[0])?.name ?? defaultLabel;
+      } else if (platform === 'web' && channelId !== WEB_SCHEDULE_NEW_SESSION_ID) {
+        assigneeLabel = sessionAgent(channelId)?.name ?? defaultLabel;
+      }
+    } catch {
+      assigneeLabel = '担当が見つかりません';
+    }
+    return { destinationLabel, assigneeLabel };
+  };
+  const scheduleForResponse = (schedule: Schedule) => ({
+    ...schedule,
+    ...scheduleDestination(schedule),
+    nextRunAt:
+      options.config?.scheduler.enabled === false
+        ? undefined
+        : options.scheduler?.nextRun(schedule),
+  });
 
   // WEB_CHAT_UPLOAD_ACCEPT: 未設定なら全許可。設定時は HTML <input accept> にそのまま渡しつつ、
   // バックエンドでも .ext 部分を抽出して拡張子検証する。MIME パターン (image/* など) は
@@ -2490,11 +2530,26 @@ ${delegatedTeam.prompt}`
 
     // Web automation: all supported platforms can be created and edited here. Web schedules
     // create a fresh conversation for every run, optionally inside a logical Project.
-    if (url === '/api/schedules' && req.method === 'GET') {
-      if (options.config?.scheduler.enabled === false) {
-        sendJson(res, 403, { error: 'scheduler is disabled' });
-        return;
+    if (
+      options.scheduler?.executionOnly &&
+      (url === '/api/schedules' || url.startsWith('/api/schedules/'))
+    ) {
+      sendJson(res, 403, { error: '予定は本体のWeb「予定」から管理してください' });
+      return;
+    }
+    if (url === '/api/schedules/preview' && req.method === 'GET') {
+      const fields = Object.fromEntries(new URL(rawUrl, 'http://localhost').searchParams);
+      try {
+        sendJson(res, 200, scheduleDestination(parseWebScheduleDestination(fields)), {
+          'Cache-Control': 'no-store',
+        });
+      } catch (error) {
+        sendJson(res, 400, { error: error instanceof Error ? error.message : String(error) });
       }
+      return;
+    }
+
+    if (url === '/api/schedules' && req.method === 'GET') {
       if (!options.scheduler) {
         sendJson(res, 503, { error: 'scheduler is not available' });
         return;
@@ -2629,18 +2684,33 @@ ${delegatedTeam.prompt}`
         return;
       }
       const id = decodeURIComponent(scheduleMatch[1]);
-      const current = options.scheduler.get(id);
-      if (!current) {
-        sendJson(res, 404, { error: 'スケジュールが見つかりません' });
-        return;
-      }
       try {
         const body = await readBody(req);
-        const hasContentUpdate = ['type', 'message', 'platform', 'channelId', 'projectId'].some(
-          (key) => body[key] !== undefined
-        );
+        const current = options.scheduler.get(id);
+        if (!current) {
+          sendJson(res, 404, { error: 'スケジュールが見つかりません' });
+          return;
+        }
+        const hasContentUpdate = [
+          'type',
+          'expression',
+          'runAt',
+          'message',
+          'label',
+          'platform',
+          'channelId',
+          'sessionId',
+          'projectId',
+        ].some((key) => body[key] !== undefined);
         let schedule = hasContentUpdate
-          ? options.scheduler.update(id, scheduleInputFromBody(body))
+          ? options.scheduler.update(
+              id,
+              scheduleInputFromBody({
+                ...current,
+                ...body,
+                channelId: body.channelId ?? body.sessionId ?? current.channelId,
+              })
+            )
           : current;
         if (typeof body.enabled === 'boolean' && body.enabled !== schedule?.enabled) {
           schedule = options.scheduler.toggle(id);

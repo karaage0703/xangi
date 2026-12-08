@@ -1,3 +1,5 @@
+import { readWorkChannelAgent } from './agent-work-channel-routing.js';
+import { relayAgentConnectionSchedule } from './agent-connection-schedules.js';
 import {
   readFileSync,
   writeFileSync,
@@ -198,6 +200,7 @@ export class Scheduler {
   private cronJobs = new Map<string, ScheduledTask>();
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private filePath: string;
+  readonly executionOnly: boolean;
   private senders = new Map<Platform, SendMessageFn>();
   private agentRunners = new Map<Platform, AgentRunFn>();
   private watching = false;
@@ -207,14 +210,15 @@ export class Scheduler {
   private disabled = false;
   /** 実行中ジョブの ID（再発火ガード用） */
   private runningJobs = new Set<string>();
-  constructor(dataDir?: string, options?: { quiet?: boolean }) {
+  constructor(dataDir?: string, options?: { quiet?: boolean; executionOnly?: boolean }) {
     this.quiet = options?.quiet ?? false;
+    this.executionOnly = options?.executionOnly ?? false;
     const dir = dataDir || join(process.cwd(), '.xangi');
-    if (!existsSync(dir)) {
-      mkdirSync(dir, { recursive: true });
-    }
     this.filePath = join(dir, 'schedules.json');
-    this.load();
+    if (!this.executionOnly) {
+      mkdirSync(dir, { recursive: true });
+      this.load();
+    }
   }
   private log(message: string): void {
     if (!this.quiet) {
@@ -341,6 +345,13 @@ export class Scheduler {
     return schedule;
   }
 
+  nextRun(schedule: Schedule): string | undefined {
+    if (this.disabled || !schedule.enabled) return undefined;
+    if (schedule.type === 'once' && schedule.runAt && Date.parse(schedule.runAt) > Date.now())
+      return schedule.runAt;
+    return this.cronJobs.get(schedule.id)?.getNextRun()?.toISOString();
+  }
+
   /**
    * 登録済みスケジュールを、保存内容や次回発火時刻を変えずに1回実行する。
    * 有効/無効は自動発火だけを制御し、明示的な手動実行は停止中でも許可する。
@@ -360,6 +371,7 @@ export class Scheduler {
    * 全スケジュールのジョブを開始（起動時に呼ぶ）
    */
   startAll(options?: { enabled?: boolean; startupEnabled?: boolean }): void {
+    if (this.executionOnly) return;
     const schedulerEnabled = options?.enabled ?? true;
     const startupEnabled = options?.startupEnabled ?? true;
 
@@ -526,6 +538,26 @@ export class Scheduler {
     // 常にagentモードで実行
     const agentRunner = this.agentRunners.get(schedule.platform);
     if (!agentRunner) {
+      if (schedule.platform === 'discord' || schedule.platform === 'slack') {
+        const settingsChannelId =
+          schedule.platform === 'slack' ? schedule.channelId.split(':', 1)[0] : schedule.channelId;
+        const agentId = readWorkChannelAgent(
+          dirname(this.filePath),
+          schedule.platform,
+          settingsChannelId
+        );
+        const relayed = relayAgentConnectionSchedule(
+          agentId,
+          schedule.platform,
+          schedule.message,
+          schedule.channelId,
+          schedule
+        );
+        if (relayed) {
+          await relayed;
+          return;
+        }
+      }
       // agentRunnerがない場合はフォールバック
       const sender = this.senders.get(schedule.platform);
       if (sender) {
@@ -577,6 +609,7 @@ export class Scheduler {
     }
   }
   private save(schedules: Schedule[] = this.schedules): void {
+    if (this.executionOnly) throw new Error('予定は本体のWeb「予定」から管理してください');
     const tmpPath = `${this.filePath}.tmp`;
     try {
       const dir = dirname(this.filePath);
