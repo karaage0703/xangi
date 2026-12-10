@@ -97,6 +97,7 @@ Declare a relative entrypoint, runtime, and HTTP capability in `xangi-extension.
   "schemaVersion": 2,
   "id": "xangi-example",
   "displayName": "xangi-example",
+  "icon": "assets/icon.svg",
   "version": "0.1.0",
   "entrypoint": "scripts/xangi-extension",
   "runtime": { "kind": "managed-http" },
@@ -107,6 +108,12 @@ Declare a relative entrypoint, runtime, and HTTP capability in `xangi-extension.
 ```
 
 `setup` and `ui` are optional. See `ExtensionManifest` and `parseExtensionManifest()` for declarations and validation.
+
+### Extension icon
+
+Set the optional `icon` field to a path relative to the manifest, such as `"icon": "assets/icon.svg"`, and commit the SVG alongside the extension. Start with the template’s `assets/icon.svg` and use a `0 0 24 24` viewBox, one path, and at most 4 KiB. xangi applies the theme’s outline color. With the template, run `npm run configure -- --icon assets/icon.svg` to update both the config and manifest. Use `--icon none` to clear it.
+
+A version of xangi that supports extension icons reads the asset from the installed source, so it can display the icon in the list and favorites while the extension is stopped. A missing or unreadable icon uses the host default. For the pre-install community list, the public catalog copies the SVG path from the approved commit for display. Commit icon changes with the extension.
 
 ### Startup, status, and shutdown
 
