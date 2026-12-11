@@ -14,6 +14,7 @@ import {
 import { constants, existsSync, readFileSync } from 'node:fs';
 import { arch, homedir, platform } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isExtensionIconPath } from './extension-icon.js';
 import { getEventsConfig } from './events-emitter.js';
 import { resolveAppLayout } from './installer/layout.js';
 import { resolveWebChatHost, resolveWebChatPort } from './web-endpoint-config.js';
@@ -51,6 +52,7 @@ export interface ExtensionManifest {
   schemaVersion: 2;
   id: string;
   displayName: string;
+  icon?: string;
   description?: string;
   permissions?: string[];
   version: string;
@@ -219,6 +221,7 @@ export function parseExtensionManifest(value: unknown): ExtensionManifest {
     schemaVersion,
     id,
     displayName,
+    icon,
     description,
     permissions,
     version,
@@ -403,6 +406,7 @@ export function parseExtensionManifest(value: unknown): ExtensionManifest {
     schemaVersion: 2,
     id,
     displayName: displayName.trim(),
+    ...(isExtensionIconPath(icon) ? { icon } : {}),
     ...(typeof description === 'string' ? { description: description.trim() } : {}),
     ...(Array.isArray(permissions)
       ? { permissions: permissions.map((permission) => permission.trim()) }

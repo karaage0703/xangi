@@ -223,6 +223,7 @@ import {
   loadExtensionManifest,
   resolveExtensionAgentBackend,
 } from './extensions.js';
+import { readExtensionIcon } from './extension-icon.js';
 import { createExtensionUpdateRequest } from './extension-update.js';
 import type { WorkspaceEntry, WorkspaceRegistry } from './workspace-registry.js';
 import { AgentRunError, AgentRunStore, type AgentRun } from './agent-runs.js';
@@ -2756,12 +2757,15 @@ ${delegatedTeam.prompt}`
                 )
               : undefined;
             const valid = manifest?.id === id;
+            const iconPath =
+              valid && item ? await readExtensionIcon(item.manifestPath, manifest.icon) : undefined;
             return {
               id,
               displayName: displayName || defaultExtensionName(valid ? manifest.displayName : id),
               defaultDisplayName: defaultExtensionName(valid ? manifest.displayName : id),
               showInSidebar: showInSidebar !== false,
               available: Boolean(valid && manifest.ui),
+              ...(iconPath ? { iconPath } : {}),
             };
           })
         );

@@ -13,11 +13,13 @@ import {
   type ExtensionManifest,
   type LinkedExtension,
 } from './extensions.js';
+import { readExtensionIcon } from './extension-icon.js';
 import { listRemoteExtensionSources, type RemoteExtensionSource } from './extension-repository.js';
 
 export interface DevelopmentExtensionCatalogEntry {
   id: string;
   displayName: string;
+  iconPath?: string;
   description?: string;
   permissions?: string[];
   version?: string;
@@ -726,9 +728,14 @@ export async function listDevelopmentExtensionCatalog(): Promise<DevelopmentExte
           sourceMatchesLinked = false;
         }
       }
+      const iconPath = await readExtensionIcon(
+        linkedEntry?.manifestPath ?? manifestPath,
+        manifest.icon
+      );
       return {
         id: manifest.id,
         displayName: manifest.displayName,
+        ...(iconPath ? { iconPath } : {}),
         ...(manifest.description ? { description: manifest.description } : {}),
         ...(manifest.permissions ? { permissions: manifest.permissions } : {}),
         version: manifest.version,
@@ -758,12 +765,14 @@ export async function listDevelopmentExtensionCatalog(): Promise<DevelopmentExte
   const loadedById = new Map<string, DevelopmentExtensionCatalogEntry>(
     loaded.map((entry) => [entry.id, entry])
   );
-  for (const { linked: installed, manifest } of linkedById.values()) {
+  for (const { linked: installed, manifest, manifestPath } of linkedById.values()) {
     if (loadedById.has(installed.id)) continue;
     const result = await healthFor(installed);
+    const iconPath = await readExtensionIcon(manifestPath, manifest.icon);
     loadedById.set(installed.id, {
       id: manifest.id,
       displayName: manifest.displayName,
+      ...(iconPath ? { iconPath } : {}),
       ...(manifest.description ? { description: manifest.description } : {}),
       ...(manifest.permissions ? { permissions: manifest.permissions } : {}),
       version: manifest.version,

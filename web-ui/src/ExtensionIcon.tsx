@@ -1,4 +1,4 @@
-// Small shared vector icons: no uploaded assets or full icon-library bundle.
+// Built-in outlines for extensions without a usable icon declaration.
 const paths: Record<string, string> = {
   'xangi-mail': 'M3 5h18v14H3z m0 0 9 8 9-8',
   'xangi-tasks': 'm3 6 2 2 3-4 M11 6h10 M3 13l2 2 3-4 M11 13h10 M3 20h5 M11 20h10',
@@ -7,6 +7,8 @@ const paths: Record<string, string> = {
   'xangi-context': 'M8 3h13v13 M3 8h13v13H3z M6 12h7 M6 16h4',
   'xangi-feed': 'M4 4a16 16 0 0 1 16 16 M4 11a9 9 0 0 1 9 9 M5 18a1 1 0 1 0 0 2 1 1 0 0 0 0-2',
   'xangi-report': 'M4 3h11l5 5v13H4z M15 3v5h5 M8 17v-3 M12 17v-6 M16 17v-4',
+  'xangi-maps':
+    'M12 21s7-5.3 7-11a7 7 0 1 0-14 0c0 5.7 7 11 7 11Z M12 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z',
   'xangi-studio': 'M4 3h16v18H4z M8 7h8 M8 11h5 M8 15h8 M8 18h5',
   'xangi-dashboard': 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   'xangi-stackchan': 'M4 7h16v13H4z M12 7V3 M10 3h4 M8 12h1 M15 12h1 M8 16q4 3 8 0',
@@ -21,7 +23,7 @@ const paths: Record<string, string> = {
 };
 const fallback = 'M3 3h7v5a2 2 0 1 0 4 0V3h7v7h-5a2 2 0 1 0 0 4h5v7h-7v-5a2 2 0 1 0-4 0v5H3z';
 
-export function ExtensionIcon({ id }: { id: string }) {
+export function ExtensionIcon({ id, iconPath }: { id: string; iconPath?: string }) {
   return (
     <svg
       className="app-navigation-icon extension-icon"
@@ -33,7 +35,7 @@ export function ExtensionIcon({ id }: { id: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d={paths[id] || fallback} />
+      <path d={iconPath || paths[id] || fallback} />
     </svg>
   );
 }

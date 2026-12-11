@@ -5,6 +5,7 @@ import { getJson, requestJson } from './api';
 export interface ExtensionFavorite {
   id: string;
   displayName: string;
+  iconPath?: string;
   available: boolean;
   showInSidebar?: boolean;
   defaultDisplayName?: string;
@@ -128,7 +129,7 @@ export function FavoriteLinks({ favorites }: { favorites: ExtensionFavorite[] })
             }
             title={`${favorite.displayName}${favorite.available ? '' : '（拡張一覧で状態を確認）'}`}
           >
-            <ExtensionIcon id={favorite.id} />
+            <ExtensionIcon id={favorite.id} iconPath={favorite.iconPath} />
             <span>{favorite.displayName}</span>
           </a>
         ))}
