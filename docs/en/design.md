@@ -94,6 +94,7 @@ A thin entry point dedicated to the startup sequence. It is responsible only for
 
 Based on `discord.js` v14. Split into modules by responsibility:
 
+- `gateway-strategy.ts` — Safely cancels pending Gateway handshakes and reconnects within the same process after a timeout. This compatibility workaround can be removed once the upstream @discordjs/ws fix covers both timeout orderings.
 - `message-handler.ts` — MessageCreate/Update/Delete handling and `processPrompt` (mention / DM / `discordAutoReplyChannels` in `settings.json` → forwarding to the Runner; Discord system messages are ignored)
 - `turn-coordinator.ts` — The shared `DiscordTurnCoordinator`, which owns active state and the FIFO wait queue for schedule / trigger turns per `conversationKey`
 - `slash-commands.ts` — Slash command definitions and interaction handling
