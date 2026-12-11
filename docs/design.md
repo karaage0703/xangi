@@ -93,6 +93,7 @@ flowchart LR
 
 `discord.js` v14 ベース。役割別にモジュール分割されている:
 
+- `gateway-strategy.ts` — Gateway接続中のハンドシェイクを安全に中断し、タイムアウト後は同じプロセス内で再接続する。@discordjs/wsの修正版を取り込むまでの互換処理。
 - `message-handler.ts` — MessageCreate/Update/Delete のハンドリングと `processPrompt`（メンション / DM / `settings.json` の `discordAutoReplyChannels` 判定 → Runner 転送。Discord system message は処理対象外）
 - `turn-coordinator.ts` — `conversationKey` 単位の実行中状態と、schedule / trigger ターンの FIFO 待機列を共有管理する `DiscordTurnCoordinator`
 - `slash-commands.ts` — スラッシュコマンド定義と Interaction 処理

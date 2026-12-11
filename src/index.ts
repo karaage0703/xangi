@@ -38,6 +38,7 @@ import { startTelegramBot } from './telegram.js';
 import { getEventsConfig } from './events-emitter.js';
 import { getInterChatConfig } from './inter-instance-chat/index.js';
 import { registerDiscordTimeoutUi } from './discord/ui.js';
+import { buildDiscordGatewayStrategy } from './discord/gateway-strategy.js';
 import {
   buildSlashCommands,
   createInteractionHandler,
@@ -336,6 +337,7 @@ async function main() {
   // 残っているのは紛らわしいため、有効時のみ生成・配線する (issue #173)
   if (config.discord.enabled) {
     const client = new Client({
+      ws: { buildStrategy: buildDiscordGatewayStrategy },
       intents: [
         GatewayIntentBits.Guilds,
         GatewayIntentBits.GuildMessages,
