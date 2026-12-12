@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ExtensionIcon } from './ExtensionIcon';
 import { getJson } from './api';
 
 interface CommunityEntry {
@@ -7,6 +8,7 @@ interface CommunityEntry {
   description: string;
   repositoryUrl: string;
   commitSha: string;
+  iconPath?: string;
   stars?: number;
   version?: string;
 }
@@ -81,6 +83,7 @@ export function CommunityExtensions({ requestSetup, registeredRepositories }: Pr
                 <article className="extension-row" key={`${entry.id}:${entry.repositoryUrl}`}>
                   <div className="extension-main">
                     <div className="extension-title-row">
+                      <ExtensionIcon id={entry.id} iconPath={entry.iconPath} />
                       <h3>{entry.displayName}</h3>
                     </div>
                     <small className="extension-original-id">{entry.id}</small>

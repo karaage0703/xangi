@@ -97,6 +97,7 @@ repo rootの`xangi-extension.json`に相対entrypoint、runtime、HTTP capabilit
   "schemaVersion": 2,
   "id": "xangi-example",
   "displayName": "xangi-example",
+  "icon": "assets/icon.svg",
   "version": "0.1.0",
   "entrypoint": "scripts/xangi-extension",
   "runtime": { "kind": "managed-http" },
@@ -107,6 +108,12 @@ repo rootの`xangi-extension.json`に相対entrypoint、runtime、HTTP capabilit
 ```
 
 `setup`と`ui`は任意です。宣言と検証条件は`ExtensionManifest`と`parseExtensionManifest()`を参照してください。
+
+### 拡張アイコン
+
+任意の `icon` に、manifestからの相対パス（例 `"icon": "assets/icon.svg"`）を指定し、SVGをリポジトリに同梱します。テンプレートの `assets/icon.svg` を元に、`viewBox="0 0 24 24"` と単一の `path` を使い、4 KiB以内に収めます。xangiがテーマに合わせて線色を設定します。テンプレートでは `npm run configure -- --icon assets/icon.svg` が設定とmanifestを更新します。`--icon none` で指定を外せます。
+
+本体は導入済みのソースから読み込み、拡張が停止中でも一覧やお気に入りに画像を表示します。未指定や読み込み失敗時は本体の既定アイコンを表示します。未導入のコミュニティ一覧では、公開カタログが掲載承認済みコミットからSVGのパスをコピーします。アイコンの変更もその拡張のコミットに含めます。
 
 ### 起動・状態・終了
 

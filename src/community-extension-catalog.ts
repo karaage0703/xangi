@@ -1,3 +1,4 @@
+import { parseIconPath } from './extension-icon.js';
 import { isGitCommitSha, parsePublicGitHubRepositoryUrl } from './extension-repository.js';
 import { isExtensionId } from './extensions.js';
 
@@ -13,6 +14,7 @@ interface CommunityExtension {
   description: string;
   repositoryUrl: string;
   commitSha: string;
+  iconPath?: string;
   stars?: number;
   version?: string;
 }
@@ -57,12 +59,14 @@ function parseCatalog(value: unknown): CommunityCatalog {
     if (seen.has(key)) continue;
     seen.add(key);
 
+    const iconPath = parseIconPath(entry.iconPath);
     extensions.push({
       id,
       displayName: displayName.trim(),
       description: description.trim(),
       repositoryUrl: canonicalUrl,
       commitSha,
+      ...(iconPath ? { iconPath } : {}),
       ...(typeof stars === 'number' && Number.isSafeInteger(stars) && stars >= 0 ? { stars } : {}),
       ...(typeof version === 'string' && version.trim() ? { version: version.trim() } : {}),
     });

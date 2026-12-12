@@ -101,7 +101,7 @@ import {
   resolveDisplayedSessionTitle,
   shouldShowContinuationActions,
 } from '../web-ui/src/Chat.js';
-import { stopManagedExtensions } from '../src/extensions.js';
+import { linkExtension, stopManagedExtensions } from '../src/extensions.js';
 import { installExtensionBackendFixture } from './helpers/extension-backend.js';
 import type { ExternalChatUrlResolvers } from '../src/external-chat-link.js';
 import { _resetInterChatConfigForTest } from '../src/inter-instance-chat/index.js';
@@ -4588,6 +4588,69 @@ describe('web-chat HTTP API', () => {
     });
   });
 
+  it('uses the SVG outline declared by a stopped extension and ignores unusable icons', async () => {
+    const root = join(testDir, 'icon-extension');
+    const manifestPath = join(root, 'xangi-extension.json');
+    const iconPath = 'M4 5h16v14H4z M8 15v-3 M12 15V9 M16 15V7';
+    const svg = Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">\n  <path d="${iconPath}" />\n</svg>\n`
+    );
+    const manifest = {
+      schemaVersion: 2,
+      id: 'icon-extension',
+      displayName: 'Icon Extension',
+      version: '1.0.0',
+      entrypoint: 'extension-cli',
+      runtime: { kind: 'managed-http' },
+      capabilities: [{ id: 'demo.manage', protocol: 'http', healthPath: '/health' }],
+      ui: { capability: 'demo.manage', path: '/ui' },
+    };
+    const writeManifest = (icon: string) =>
+      writeFileSync(manifestPath, JSON.stringify({ ...manifest, icon }));
+    mkdirSync(join(root, 'assets'), { recursive: true });
+    writeManifest('assets/icon.svg');
+    writeFileSync(join(root, 'extension-cli'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    writeFileSync(join(root, 'assets/icon.svg'), svg);
+    await linkExtension(manifestPath, { autostart: false });
+    writeFileSync(
+      join(process.env.DATA_DIR!, 'extension-favorites.json'),
+      JSON.stringify([manifest.id])
+    );
+
+    const listedExtension = async () => {
+      const response = await fetch(baseUrl + '/api/extensions');
+      const listing = await response.json();
+      return listing.extensions.find((entry: { id: string }) => entry.id === manifest.id);
+    };
+    expect(await listedExtension()).toMatchObject({ iconPath, installed: true, running: false });
+    const favorites = await fetch(baseUrl + '/api/extension-favorites');
+    expect((await favorites.json()).favorites).toEqual([
+      expect.objectContaining({ id: manifest.id, iconPath }),
+    ]);
+
+    const outside = join(testDir, 'outside.svg');
+    writeFileSync(outside, svg);
+    symlinkSync(outside, join(root, 'assets/escape.svg'));
+    writeFileSync(join(root, 'assets/oversize.svg'), Buffer.concat([svg, Buffer.alloc(4096, 32)]));
+    writeFileSync(
+      join(root, 'assets/invalid.svg'),
+      svg.toString().replace('</svg>', '<title>extra</title></svg>')
+    );
+    for (const invalid of [
+      '../outside.svg',
+      'assets/escape.svg',
+      'assets/oversize.svg',
+      'assets/invalid.svg',
+      'assets/missing.svg',
+      'https://example.com/icon.svg',
+    ]) {
+      writeManifest(invalid);
+      const entry = await listedExtension();
+      expect(entry).toMatchObject({ installed: true });
+      expect(entry).not.toHaveProperty('iconPath');
+    }
+  });
+
   it('reads and caches validated community metadata from the fixed upstream', async () => {
     const localFetch = fetch;
     const upstreamUrl = 'https://xangi.pages.dev/community/catalog.json';
@@ -4610,11 +4673,17 @@ describe('web-chat HTTP API', () => {
             ...entry,
             repositoryUrl: entry.repositoryUrl + '.git/',
             stars: 0,
+            iconPath: 'M3 3h18v18H3z',
             version: '0.1.0',
             extra: 'ignored',
           },
           entry,
-          { ...entry, id: 'xangi-other', repositoryUrl: 'https://github.com/other/demo' },
+          {
+            ...entry,
+            id: 'xangi-other',
+            repositoryUrl: 'https://github.com/other/demo',
+            iconPath: '<svg/>',
+          },
           { ...entry, id: '../invalid' },
           { ...entry, repositoryUrl: 'https://example.com/example/demo' },
           { ...entry, id: 'missing-pin', commitSha: undefined },
@@ -4637,7 +4706,7 @@ describe('web-chat HTTP API', () => {
         expect(await response.json()).toEqual({
           schemaVersion: 1,
           extensions: [
-            { ...entry, stars: 0, version: '0.1.0' },
+            { ...entry, stars: 0, version: '0.1.0', iconPath: 'M3 3h18v18H3z' },
             { ...entry, id: 'xangi-other', repositoryUrl: 'https://github.com/other/demo' },
           ],
         });

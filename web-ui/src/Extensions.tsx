@@ -9,6 +9,7 @@ import { openSetupSession } from './extensionSetup';
 interface ExtensionEntry {
   id: string;
   displayName: string;
+  iconPath?: string;
   description?: string;
   permissions?: string[];
   version?: string;
@@ -181,7 +182,7 @@ export function Extensions() {
               {favorites.favorites.map((favorite, index) => (
                 <li key={favorite.id}>
                   <div className="extension-favorite-identity">
-                    <ExtensionIcon id={favorite.id} />
+                    <ExtensionIcon id={favorite.id} iconPath={favorite.iconPath} />
                     <div>
                       <a
                         href={
@@ -351,7 +352,7 @@ export function Extensions() {
                 <article className="extension-row" key={extension.id}>
                   <div className="extension-main" aria-live="polite">
                     <div className="extension-title-row">
-                      <ExtensionIcon id={extension.id} />
+                      <ExtensionIcon id={extension.id} iconPath={extension.iconPath} />
                       <h2>{shortExtensionName(extension.id)}</h2>
                       <span className={`extension-status ${extension.healthy ? 'healthy' : ''}`}>
                         {statusLabel(extension)}
