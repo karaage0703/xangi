@@ -1,7 +1,7 @@
 import {
-  attachParentExtensionToolHandler,
-  type ExtensionToolHandler,
-} from './agent-connection-extensions.js';
+  attachParentInstanceToolHandler,
+  type InstanceToolHandler,
+} from './agent-connection-instance-tools.js';
 import { attachDedicatedAgentSettingsHandler } from './agent-connection-settings.js';
 import type { RuntimeSettingsDependencies } from './runtime-settings-command.js';
 import { receiveConnectionApi, removeConnectionApi } from './agent-connection-http.js';
@@ -135,7 +135,7 @@ export class AgentConnectionRuntimes {
     private options: {
       entry?: string;
       runtimeSettings?: RuntimeSettingsDependencies;
-      extensionTool?: ExtensionToolHandler;
+      instanceTool?: InstanceToolHandler;
     } = {}
   ) {}
 
@@ -288,8 +288,8 @@ export class AgentConnectionRuntimes {
         void log.close().catch(() => undefined);
       }
       this.children.add(child);
-      if (this.options.extensionTool)
-        attachParentExtensionToolHandler(child, this.options.extensionTool, () => this.stopping);
+      if (this.options.instanceTool)
+        attachParentInstanceToolHandler(child, this.options.instanceTool, () => this.stopping);
       attachParentRestartHandler(
         child,
         () => systemCmd('system_restart', {}),

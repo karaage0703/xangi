@@ -450,6 +450,7 @@ xangi doctor
 xangi rescue
 
 # Print Web UI URLs, bind settings, and Chat/Workspace reachability for the running instance as JSON
+# Dedicated Discord and Slack connections query the parent instance, including matching Tailscale Serve HTTPS URLs.
 xangi tool web_status
 
 # Print the active release or checkout version

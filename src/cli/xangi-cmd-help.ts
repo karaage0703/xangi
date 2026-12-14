@@ -209,7 +209,7 @@ export const XANGI_CMD_HELP_ENTRIES: XangiCmdHelpEntry[] = [
   {
     name: 'web_status',
     topic: 'web',
-    summary: 'Get current Web UI URLs and HTTP status as JSON',
+    summary: 'Get the hosting instance’s Web UI URLs and HTTP status as JSON',
     usage: 'xangi tool web_status',
   },
   {

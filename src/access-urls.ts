@@ -132,3 +132,41 @@ export function formatAccessUrls(label: string, urls: string[]): string {
 export const __test__ = {
   probeTailscale,
 };
+
+interface ServeStatus {
+  TCP?: Record<string, { HTTPS?: boolean }>;
+  Web?: Record<string, { Handlers?: Record<string, { Proxy?: string }> }>;
+}
+
+/** HTTPS origins whose root is forwarded to this Web server by Tailscale Serve. */
+export function serveOrigins(status: ServeStatus, port: number, bindHost: string): string[] {
+  const kind = classifyBindHost(bindHost);
+  const hosts = new Set([hostToAuthority(bindHost)]);
+  if (kind === 'wildcard' || bindHost === 'localhost') {
+    hosts.add('127.0.0.1');
+    hosts.add('[::1]');
+  }
+  const origins: string[] = [];
+  for (const [authority, site] of Object.entries(status.Web ?? {})) {
+    const match = /^([a-z0-9.-]+):([0-9]+)$/i.exec(authority);
+    if (!match || status.TCP?.[match[2]]?.HTTPS !== true) continue;
+    const target = site.Handlers?.['/']?.Proxy;
+    if (typeof target !== 'string') continue;
+    if ([...hosts].some((host) => target.replace(/\/$/, '') === `http://${host}:${port}`)) {
+      origins.push(new URL(`https://${authority}`).origin);
+    }
+  }
+  return origins;
+}
+
+export async function resolveWebStatusUrls(port: number, bindHost: string): Promise<string[]> {
+  const direct = await resolveAccessUrls(port, bindHost);
+  try {
+    const { stdout } = await execFileAsync('tailscale', ['serve', 'status', '--json'], {
+      timeout: TAILSCALE_TIMEOUT_MS,
+    });
+    return [...serveOrigins(JSON.parse(stdout), port, bindHost), ...direct];
+  } catch {
+    return direct;
+  }
+}

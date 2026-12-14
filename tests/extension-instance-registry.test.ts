@@ -14,8 +14,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Config } from '../src/config.js';
-import { executeParentExtensionTool, startToolServer, stopToolServer } from '../src/tool-server.js';
-import { attachParentExtensionToolHandler } from '../src/agent-connection-extensions.js';
+import { executeParentInstanceTool, startToolServer, stopToolServer } from '../src/tool-server.js';
+import { attachParentInstanceToolHandler } from '../src/agent-connection-instance-tools.js';
 import { stopManagedExtensions } from '../src/extensions.js';
 import { executeExtensionRegistryCommand } from '../src/extension-registry-command.js';
 
@@ -189,6 +189,10 @@ process.stdin.on('end', () => server.close());
   }, 30000);
 
   it('shares the parent registry and running extension through a dedicated connection', async () => {
+    // The host serves the UI while the dedicated connection only runs the chat transport.
+    process.env.WEB_CHAT_ENABLED = 'true';
+    process.env.WEB_CHAT_PORT = '19991';
+    process.env.WEB_CHAT_HOST = '127.0.0.1';
     const workerRegistry = join(root, 'connection-data', 'extensions.json');
     const workerEntry = join(root, 'connection-worker.mjs');
     const sourceFile = (name: string) => pathToFileURL(join(checkout, 'src', name)).href;
@@ -196,8 +200,8 @@ process.stdin.on('end', () => server.close());
       workerEntry,
       `
 import { startToolServer, stopToolServer } from '${sourceFile('tool-server.ts')}';
-import { createParentExtensionToolClient } from '${sourceFile('agent-connection-extensions.ts')}';
-await startToolServer({ parentExtensionTool: createParentExtensionToolClient() });
+import { createParentInstanceToolClient } from '${sourceFile('agent-connection-instance-tools.ts')}';
+await startToolServer({ parentInstanceTool: createParentInstanceToolClient() });
 process.on('SIGTERM', () => {
   stopToolServer();
   process.exit(0);
@@ -212,11 +216,13 @@ process.send(process.env.XANGI_TOOL_SERVER);
         DATA_DIR: dirname(workerRegistry),
         XANGI_EXTENSIONS_FILE: workerRegistry,
         XANGI_TOOL_SERVER_PORT: '',
+        WEB_CHAT_ENABLED: 'false',
+        WEB_CHAT_PORT: '12345',
       },
       silent: true,
     });
     const exited = once(worker, 'exit');
-    attachParentExtensionToolHandler(worker, executeParentExtensionTool, () => false);
+    attachParentInstanceToolHandler(worker, executeParentInstanceTool, () => false);
     try {
       const workerUrl = await Promise.race([
         once(worker, 'message').then(([url]) => String(url)),
@@ -224,6 +230,13 @@ process.send(process.env.XANGI_TOOL_SERVER);
           throw new Error(`dedicated connection fixture exited with code ${code}`);
         }),
       ]);
+
+      const parentStatus = await cli(agentA, ['tool', 'web_status']);
+      const childStatus = await cli(agentB, ['tool', 'web_status'], workerUrl);
+      expect(parentStatus.code, parentStatus.stderr).toBe(0);
+      expect(childStatus.code, childStatus.stderr).toBe(0);
+      expect(JSON.parse(childStatus.stdout)).toEqual(JSON.parse(parentStatus.stdout));
+      expect(JSON.parse(childStatus.stdout)).toMatchObject({ enabled: true, port: 19991 });
 
       expect(
         await cli(agentA, ['extension', 'link', './xangi-extension.json'], workerUrl)

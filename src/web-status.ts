@@ -1,4 +1,4 @@
-import { classifyBindHost, resolveAccessUrls } from './access-urls.js';
+import { classifyBindHost, resolveWebStatusUrls } from './access-urls.js';
 import {
   resolveWebChatHost,
   resolveWebChatPort,
@@ -39,7 +39,7 @@ export interface WebStatus {
 export interface WebStatusOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
-  resolveUrls?: typeof resolveAccessUrls;
+  resolveUrls?: typeof resolveWebStatusUrls;
   timeoutMs?: number;
 }
 
@@ -97,7 +97,10 @@ export async function collectWebStatus(options: WebStatusOptions = {}): Promise<
     };
   }
 
-  const accessUrls = await (options.resolveUrls ?? resolveAccessUrls)(resolvedPort.port, bindHost);
+  const accessUrls = await (options.resolveUrls ?? resolveWebStatusUrls)(
+    resolvedPort.port,
+    bindHost
+  );
   const chatUrls = [...accessUrls];
   const workspaceUrls = accessUrls.map((url) => `${url}/workspace`);
   const localBaseUrl = localProbeBaseUrl(resolvedPort.port, bindHost);
