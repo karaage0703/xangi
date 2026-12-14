@@ -210,3 +210,22 @@ describe('formatAccessUrls', () => {
     expect(out).toBe('[web-chat] Access URLs:');
   });
 });
+
+describe('Tailscale Serve HTTPS origins', () => {
+  it('only advertises HTTPS sites whose root forwards to the current listener', async () => {
+    const { serveOrigins } = await loadModule();
+    const target = 'http://127.0.0.1:18888';
+    const status = {
+      TCP: { '443': { HTTPS: true }, '8443': { HTTPS: true }, '8080': {} },
+      Web: {
+        'host.example:443': { Handlers: { '/': { Proxy: target } } },
+        'other.example:8443': { Handlers: { '/': { Proxy: target + '/other' } } },
+        'path.example:8443': { Handlers: { '/xangi': { Proxy: target } } },
+        'http.example:8080': { Handlers: { '/': { Proxy: target } } },
+      },
+    };
+    expect(serveOrigins(status, 18888, '127.0.0.1')).toEqual(['https://host.example']);
+    expect(serveOrigins(status, 18889, '127.0.0.1')).toEqual([]);
+    expect(serveOrigins(status, 18888, '192.0.2.3')).toEqual([]);
+  });
+});

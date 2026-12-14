@@ -25,6 +25,8 @@ describe('extension development resources', () => {
       expect(prompt).toContain('npm run configure -- --id NEW_ID');
       expect(prompt).toContain('npm test, and npm run build');
       expect(prompt).toContain('Reuse the template configuration, startup/authentication');
+      expect(prompt).toContain('keep SKILL.md and remove the code that overwrites it before editing the file.');
+      expect(prompt).toContain('retain patches and license notices');
       expect(prompt).toContain('Compare changes with the template');
     }
   );

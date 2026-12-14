@@ -3,6 +3,8 @@ import { AgentAvatar } from './AgentAvatar';
 import { agentSettingsPath } from './AgentPet';
 import { NavigationIcon } from './AppNavigation';
 
+const COLLAPSED_KEY = 'xangi.chat.agentsCollapsed';
+
 export function SidebarAgents({
   agents,
   activeId,
@@ -15,7 +17,13 @@ export function SidebarAgents({
   onBrowse: () => void;
 }) {
   const listId = useId();
-  const [expanded, setExpanded] = useState(true);
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return window.localStorage.getItem(COLLAPSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const visible = agents.filter((agent, index) => index < 5 || agent.id === activeId);
 
   return (
@@ -25,12 +33,20 @@ export function SidebarAgents({
           <button
             type="button"
             className="sidebar-agent-toggle"
-            aria-expanded={expanded}
+            aria-expanded={!collapsed}
             aria-controls={listId}
-            onClick={() => setExpanded(!expanded)}
+            onClick={() => {
+              const next = !collapsed;
+              setCollapsed(next);
+              try {
+                window.localStorage.setItem(COLLAPSED_KEY, String(next));
+              } catch {
+                // Keep the toggle usable when browser storage is unavailable.
+              }
+            }}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d={expanded ? 'm6 9 6 6 6-6' : 'm9 6 6 6-6 6'} />
+              <path d={collapsed ? 'm9 6 6 6-6 6' : 'm6 9 6 6 6-6'} />
             </svg>
             エージェント
           </button>
@@ -41,7 +57,7 @@ export function SidebarAgents({
           </svg>
         </a>
       </div>
-      <div id={listId} hidden={!expanded}>
+      <div id={listId} hidden={collapsed}>
         {visible.map((agent) => (
           <div className="sidebar-agent-row" key={agent.id}>
             <button

@@ -1,5 +1,5 @@
 import { resolveDiscordSettingsChannelId } from './discord/thread-context.js';
-import { createParentExtensionToolClient } from './agent-connection-extensions.js';
+import { createParentInstanceToolClient } from './agent-connection-instance-tools.js';
 import { installDedicatedAgentSettingsReceiver } from './agent-connection-settings.js';
 import { discoverBackendModels } from './backend-models.js';
 import { installDedicatedDiscordWorkWorker } from './agent-connection-work.js';
@@ -283,7 +283,7 @@ async function main() {
 
   // ツールサーバー起動（Claude Codeからcurlで叩くAPI）
   // イベントトリガー（POST /api/trigger）は scheduler の agentRunner 経路を再利用
-  const { executeParentExtensionTool, startToolServer } = await import('./tool-server.js');
+  const { executeParentInstanceTool, startToolServer } = await import('./tool-server.js');
   const { EventTrigger, loadTriggerConfig } = await import('./event-trigger.js');
   await startToolServer({
     eventTrigger: new EventTrigger(loadTriggerConfig(), scheduler, { dataDir }),
@@ -291,11 +291,11 @@ async function main() {
     config,
     agentRunner,
     scheduler,
-    parentExtensionTool: connectionWorker ? createParentExtensionToolClient() : undefined,
+    parentInstanceTool: connectionWorker ? createParentInstanceToolClient() : undefined,
   });
 
   const connectionRuntimes = new AgentConnectionRuntimes(dataDir, workdir, workspaceRegistry, {
-    extensionTool: executeParentExtensionTool,
+    instanceTool: executeParentInstanceTool,
     runtimeSettings: { config, resolver, modelDiscovery: discoverBackendModels, agentRunner },
   });
   const connectionStartup = connectionWorker ? undefined : connectionRuntimes.start(connections);

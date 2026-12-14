@@ -41,6 +41,12 @@ For local-only work, copy the template into a separate development directory. Re
 
 The template is a Node.js standard-library reference. Select features from `ui,device,ai`; UI alone is the default, and `none` disables all three. Configuration generates the manifest. The device example provides authenticated message ingress; hardware SDKs, `agentBackend`, and composer UI require their own implementation.
 
+### After initial configuration
+
+Keep skill generation if the extension ID or features will change regularly. For a directly maintained product skill, keep the generated `SKILL.md` and remove the code that overwrites it before editing the file. See the template's `skills/README.en.md`. Check configuration, tests and setup instructions for references before removing unused scaffolding. Leave installed skills in place.
+
+Ignore reproducible dependency caches in Git. Pin sources and revisions and retain necessary patches and license notices. Verify that a clean checkout can fetch, validate and build the dependencies without a pre-existing cache.
+
 ### Implementation and verification
 
 1. Define the first input and result, exclusions, and success criteria. Inspect existing code, docs, tests, and settings, including the [host design](design.md) and the extension's README and setup document.
