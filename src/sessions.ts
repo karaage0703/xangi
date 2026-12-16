@@ -45,7 +45,8 @@ export interface AgentInfo {
 }
 
 export interface SessionContextUsage {
-  usedTokens: number;
+  usedTokens?: number;
+  providerPercent?: number;
   contextWindow: number;
   updatedAt: string;
   source: 'codex-app-server' | 'claude-result' | 'antigravity-statusline' | 'copilot-sdk';
@@ -714,7 +715,20 @@ export function updateSessionContextUsage(
   usage: Omit<SessionContextUsage, 'updatedAt'>
 ): boolean {
   const entry = data.sessions[appSessionId];
-  if (!entry || usage.usedTokens < 0 || usage.contextWindow <= 0) return false;
+  if (!entry || !Number.isFinite(usage.contextWindow) || usage.contextWindow <= 0) return false;
+  if (usage.usedTokens === undefined && usage.providerPercent === undefined) return false;
+  if (
+    usage.usedTokens !== undefined &&
+    (!Number.isFinite(usage.usedTokens) || usage.usedTokens < 0)
+  )
+    return false;
+  if (
+    usage.providerPercent !== undefined &&
+    (!Number.isFinite(usage.providerPercent) ||
+      usage.providerPercent < 0 ||
+      usage.providerPercent > 100)
+  )
+    return false;
   entry.contextUsage = { ...usage, updatedAt: new Date().toISOString() };
   saveSessionsToFile();
   notifySessionChanges();
@@ -802,6 +816,15 @@ export function updateSessionContextUsageByProviderSession(
   usage: Omit<SessionContextUsage, 'updatedAt'>
 ): boolean {
   const entry = findLatestSessionByProviderSession(backend, providerSessionId);
+  // Polling the same statusline snapshot is not a new context measurement.
+  const previous = entry?.contextUsage;
+  if (
+    previous?.source === usage.source &&
+    previous.usedTokens === usage.usedTokens &&
+    previous.contextWindow === usage.contextWindow &&
+    previous.providerPercent === usage.providerPercent
+  )
+    return false;
   return entry ? updateSessionContextUsage(entry.id, usage) : false;
 }
 
@@ -841,6 +864,8 @@ export function updateSessionEstimatedCostByProviderSession(
   cost: Omit<SessionEstimatedCost, 'updatedAt'>
 ): boolean {
   const entry = findLatestSessionByProviderSession(backend, providerSessionId);
+  const previous = entry?.estimatedCost;
+  if (previous?.source === cost.source && previous.value === cost.value) return false;
   return entry ? updateSessionEstimatedCost(entry.id, cost) : false;
 }
 

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { describe, expect, it, vi } from 'vitest';
@@ -119,7 +119,7 @@ describe('usage monitor parsers', () => {
       })
     ).toEqual({
       conversationId: 'conversation-1',
-      context: { usedTokens: 125_000, contextWindow: 1_000_000 },
+      context: { usedTokens: 120, contextWindow: 1_000_000, providerPercent: 12.5 },
       estimatedCost: 0.012345678,
       groups: [
         {
@@ -969,6 +969,77 @@ describe('usage monitor parsers', () => {
     const res4 = await readAntigravityUsage(mockRunner, 70_000);
     expect(runnerCallCount).toBe(2);
     expect(res4.sourceType).toBe('live');
+  });
+
+  it('keeps Agy percentages independent of raw capacity and invalid token counts', () => {
+    const parse = (current_usage?: unknown, used_percentage = 50) =>
+      parseAntigravityStatus({
+        context_window: { context_window_size: 1_000_000, used_percentage, current_usage },
+      }).context;
+    expect(
+      parse({
+        input_tokens: 300000,
+        output_tokens: 5000,
+        cache_creation_input_tokens: 5000,
+        cache_read_input_tokens: 90000,
+      })
+    ).toEqual({
+      usedTokens: 400000,
+      contextWindow: 1000000,
+      providerPercent: 50,
+    });
+    for (const usage of [undefined, {}, { input_tokens: -1 }, { input_tokens: '100' }]) {
+      expect(parse(usage)).toEqual({ contextWindow: 1000000, providerPercent: 50 });
+    }
+    expect(parse({}, NaN)).toBeUndefined();
+    expect(parse({ input_tokens: 0 }, 0)?.usedTokens).toBe(0);
+  });
+
+  it('updates Agy session context even when live account usage succeeds', async () => {
+    resetAntigravityUsageState();
+    const dir = await mkdtemp(join(tmpdir(), 'xangi-agy-live-'));
+    vi.stubEnv('DATA_DIR', dir);
+    try {
+      clearSessions();
+      initSessions(dir);
+      const id = createSession('agy-live', { platform: 'web', backend: 'antigravity' });
+      setProviderSessionId(id, 'live-id', 'antigravity');
+      await writeFile(
+        join(dir, 'antigravity-status.json'),
+        JSON.stringify({
+          conversation_id: 'live-id',
+          cost: 0.5,
+          context_window: { context_window_size: 1000, used_percentage: 50 },
+        })
+      );
+      const result = await readAntigravityUsage(async () =>
+        JSON.stringify({
+          status: 'SUCCESS',
+          command: {
+            data: {
+              groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.9 }] }],
+            },
+          },
+        })
+      );
+      expect(result.sourceType).toBe('live');
+      expect(getSessionEntry(id)?.contextUsage).toMatchObject({
+        providerPercent: 50,
+        contextWindow: 1000,
+      });
+      expect(
+        applyAntigravitySessionUsage({
+          conversationId: 'live-id',
+          context: { providerPercent: 50, usedTokens: undefined, contextWindow: 1000 },
+          estimatedCost: 0.5,
+        })
+      ).toEqual({ contextUpdated: false, costUpdated: false });
+    } finally {
+      clearSessions();
+      vi.unstubAllEnvs();
+      resetAntigravityUsageState();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('does not read personal account usage in Agy API key mode', async () => {

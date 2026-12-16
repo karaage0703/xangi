@@ -40,7 +40,7 @@ const nestedFields: Record<string, string[]> = {
   nextBackend: ['backend', 'model', 'effort', 'source'],
   origin: ['channelId', 'channelName', 'threadId', 'threadName'],
   tokenUsage: ['inputTokens', 'cachedInputTokens', 'outputTokens', 'updatedAt'],
-  contextUsage: ['usedTokens', 'contextWindow', 'updatedAt'],
+  contextUsage: ['usedTokens', 'contextWindow', 'providerPercent', 'updatedAt', 'source'],
   processingTime: ['durationMs', 'updatedAt', 'source'],
   estimatedCost: ['value', 'updatedAt'],
   modelExecution: [

@@ -95,6 +95,7 @@ import { EventTrigger } from '../src/event-trigger.js';
 import type { BackendResolver, ChannelOverride } from '../src/backend-resolver.js';
 import type { AgentBackend, Config } from '../src/config.js';
 import type { BackendModelDiscovery } from '../src/backend-models.js';
+import { contextProgressPercent } from '../web-ui/src/chatPresentation.js';
 import {
   canComposeInSession,
   formatContextUsage,
@@ -146,6 +147,18 @@ describe('Web Chat status line', () => {
       '130,000 / 128,000 (100%)'
     );
     expect(formatContextUsage({ usedTokens: 1, contextWindow: 0 })).toBeUndefined();
+  });
+
+  it('uses the leading percentage for the bar and labels only Agy data as Agy', () => {
+    const agy = { source: 'antigravity-statusline', contextWindow: 1000, providerPercent: 50 };
+    expect(formatContextUsage(agy)).toBe('Agy 50%');
+    expect(contextProgressPercent(agy)).toBe(50);
+    expect(contextProgressPercent({ ...agy, usedTokens: 0 })).toBe(0);
+    expect(contextProgressPercent({ ...agy, usedTokens: 400 })).toBe(40);
+    expect(formatContextUsage({ ...agy, source: 'other' })).toBe('プロバイダー 50%');
+    expect(formatContextUsage({ ...agy, usedTokens: 400 })).toBe(
+      `400 / ${(1000).toLocaleString()} (40%) · Agy 50%`
+    );
   });
 
   it('labels the effective runner path as cwd', () => {

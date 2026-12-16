@@ -16,6 +16,7 @@ import {
   getActivity,
 } from '../src/activity-store.js';
 import { conversationBusy, reserveConversation } from '../src/conversation-locks.js';
+import { formatContextUsage, type ContextUsage } from '../web-ui/src/chatPresentation.js';
 
 const row = (id = 'same') => ({
   id,
@@ -75,6 +76,30 @@ it('keeps connections and activity identities separate, including a shared chann
   expect(store.sessions()).toHaveLength(1);
   expect(store.sessions()[0].selectedAgentId).toBe('agent-b');
   expect(changed).toHaveBeenCalledTimes(4);
+});
+
+it('preserves the Agy context label across monitor publication and receipt', async () => {
+  vi.useFakeTimers();
+  const store = new AgentConnectionMonitor();
+  const contextUsage = {
+    usedTokens: 400,
+    contextWindow: 1000,
+    providerPercent: 50,
+    source: 'antigravity-statusline',
+  };
+  const publisher = createConnectionMonitorPublisher(
+    () => [{ ...row(), contextUsage: { ...contextUsage, privateField: 'hidden' } }],
+    (message, done) => {
+      store.receive('a', 'agent-a', message);
+      done();
+    }
+  );
+  publisher.request();
+  await vi.advanceTimersByTimeAsync(150);
+  publisher.stop();
+  const received = store.sessions()[0].contextUsage as ContextUsage;
+  expect(received).toEqual(contextUsage);
+  expect(formatContextUsage(received)).toBe(`400 / ${(1000).toLocaleString()} (40%) · Agy 50%`);
 });
 
 it('keeps more than a page of child sessions and rejects private/unrecognized metadata', () => {
