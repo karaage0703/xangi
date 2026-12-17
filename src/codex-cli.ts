@@ -428,12 +428,29 @@ export class CodexRunner extends CliRunnerBase {
     completion.assertCompleted(sessionId);
     const result = this.extractResult(stdout);
 
-    // トランスクリプトログ: 応答を記録
-    if (options?.appSessionId && this.workdir) {
-      logResponse(this.workdir, options.appSessionId, { result, sessionId, usage });
-    }
+    const response = { result, sessionId, ...(usage ? { usage } : {}), ...models.result() };
+    this.recordCompletion(response, options);
+    return response;
+  }
 
-    return { result, sessionId, ...(usage ? { usage } : {}), ...models.result() };
+  private recordCompletion(result: RunResult, options?: RunOptions): void {
+    const appSessionId = options?.appSessionId;
+    if (!appSessionId) return;
+    if (this.workdir) {
+      logResponse(this.workdir, appSessionId, {
+        result: result.result,
+        sessionId: result.sessionId,
+        usage: result.usage,
+      });
+    }
+    if (!result.sessionId || options.secret) return;
+    void readCodexContextUsage(result.sessionId)
+      .then((usage) => {
+        if (usage) {
+          updateSessionContextUsage(appSessionId, { ...usage, source: 'codex-app-server' });
+        }
+      })
+      .catch((error) => console.warn('[codex] Failed to refresh context usage:', error));
   }
 
   private extractResult(output: string): string {
@@ -473,29 +490,6 @@ export class CodexRunner extends CliRunnerBase {
 
     this.logPromptTranscript(prompt, options);
 
-    const onComplete = (result: RunResult) => {
-      // トランスクリプトログ: 応答を記録
-      if (options?.appSessionId && this.workdir) {
-        logResponse(this.workdir, options.appSessionId, {
-          result: result.result,
-          sessionId: result.sessionId,
-          usage: result.usage,
-        });
-      }
-      if (options?.appSessionId && result.sessionId) {
-        void readCodexContextUsage(result.sessionId)
-          .then((usage) => {
-            if (usage) {
-              updateSessionContextUsage(options.appSessionId as string, {
-                ...usage,
-                source: 'codex-app-server',
-              });
-            }
-          })
-          .catch((error) => console.warn('[codex] Failed to refresh context usage:', error));
-      }
-    };
-
     let streaming = true;
     const scopedCallbacks = {
       ...callbacks,
@@ -516,7 +510,7 @@ export class CodexRunner extends CliRunnerBase {
           }),
         warning: (id) =>
           `[codex] Resume failed for stale thread ${id.slice(0, 8)}..., retrying with a new session`,
-        onComplete,
+        onComplete: (result) => this.recordCompletion(result, options),
       });
     } finally {
       streaming = false;

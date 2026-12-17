@@ -2,6 +2,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { IncompleteAgentTurnError } from '../src/errors.js';
 import { CodexRunner } from '../src/codex-cli.js';
 
+const { readContext, saveContext } = vi.hoisted(() => ({
+  readContext: vi.fn(async () => ({ usedTokens: 500, contextWindow: 1000 })),
+  saveContext: vi.fn(),
+}));
+vi.mock('../src/usage-monitor.js', () => ({ readCodexContextUsage: readContext }));
+vi.mock('../src/sessions.js', () => ({ updateSessionContextUsage: saveContext }));
+
 vi.mock('../src/transcript-logger.js', () => ({
   logPrompt: vi.fn(),
   logResponse: vi.fn(),
@@ -292,6 +299,53 @@ describe('CodexRunner エラー本文の救出', () => {
     }
     mockProcess.emit('close', code);
   }
+
+  it.each(['run', 'runStream'] as const)(
+    '%s refreshes context for the returned thread',
+    async (method) => {
+      const runner = new CodexRunner({});
+      const options = { appSessionId: 'app', sessionId: 'old' };
+      const result =
+        method === 'run' ? runner.run('hi', options) : runner.runStream('hi', {}, options);
+      await emitEventsThenClose(
+        [
+          { type: 'thread.started', thread_id: 'new' },
+          { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
+          { type: 'turn.completed', usage: { input_tokens: 120, output_tokens: 12 } },
+        ],
+        0
+      );
+      expect((await result).usage?.inputTokens).toBe(120);
+      expect(readContext).toHaveBeenCalledExactlyOnceWith('new');
+      expect(saveContext).toHaveBeenCalledExactlyOnceWith('app', {
+        usedTokens: 500,
+        contextWindow: 1000,
+        source: 'codex-app-server',
+      });
+    }
+  );
+
+  it('skips context lookup for ephemeral threads', async () => {
+    const result = new CodexRunner({}).run('hi', { appSessionId: 'app', secret: true });
+    await emitEventsThenClose([{ type: 'thread.started', thread_id: 'private' }], 0);
+    await result;
+    expect(readContext).not.toHaveBeenCalled();
+  });
+
+  it('run keeps the response when context lookup fails', async () => {
+    readContext.mockRejectedValueOnce(new Error('unavailable'));
+    const result = new CodexRunner({}).run('hi', { appSessionId: 'app' });
+    await emitEventsThenClose(
+      [
+        { type: 'thread.started', thread_id: 'new' },
+        { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
+      ],
+      0
+    );
+    expect((await result).result).toBe('ok');
+    expect(readContext).toHaveBeenCalledWith('new');
+    expect(saveContext).not.toHaveBeenCalled();
+  });
 
   it('runStream: error イベントの message を exit エラーに含める', async () => {
     const runner = new CodexRunner({});
