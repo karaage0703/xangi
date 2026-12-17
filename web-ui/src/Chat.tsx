@@ -1,6 +1,6 @@
 import { isSecretConversationId } from '../../src/connection-session-id';
 import { useBufferedState } from './useBufferedState';
-import type { ComposerContributionsHandle } from './ComposerContributions';
+import type { ComposerContributionsHandle } from './ComposerContributions.jsx';
 import {
   applyComposerSnapshot,
   useComposerContributions,
@@ -28,7 +28,7 @@ import {
   useRef,
   useState,
 } from 'react';
-const ComposerContributions = lazy(() => import('./ComposerContributions'));
+const ComposerContributions = lazy(() => import('./ComposerContributions.jsx'));
 
 import { sharedReadJson } from './api';
 import { ApiError, clearRecoveredReadError, requestJson } from './api';
@@ -65,9 +65,11 @@ import {
   backendLabel,
   backendSourceLabel,
   canComposeInSession,
+  contextProgressPercent,
   dateGroup,
   displayTime,
   formatContextUsage,
+  type ContextUsage,
   formatRemaining,
   isMobile,
   jsonInit,
@@ -157,9 +159,7 @@ interface Session {
     effort?: string;
     source: 'session' | 'agent' | 'project' | 'default';
   };
-  contextUsage?: {
-    usedTokens: number;
-    contextWindow: number;
+  contextUsage?: ContextUsage & {
     updatedAt: string;
   };
 }
@@ -2361,11 +2361,8 @@ function ChatPane({
               {formatContextUsage(summary.contextUsage)}
               <progress
                 aria-label="コンテキスト使用率"
-                max={summary.contextUsage.contextWindow}
-                value={Math.min(
-                  summary.contextUsage.usedTokens,
-                  summary.contextUsage.contextWindow
-                )}
+                max={100}
+                value={contextProgressPercent(summary.contextUsage)}
               />
             </span>
           )}

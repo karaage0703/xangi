@@ -1,3 +1,4 @@
+import { refreshAgyContext } from './antigravity-context.js';
 import { cancelTeamDelegation } from './team-delegation.js';
 import { secretFilterFromEnv, withSecretAIWarning } from './secret-filter.js';
 import { filterRunError, filterRunResult, filterStreamCallbacks } from './secret-filter-runner.js';
@@ -547,6 +548,22 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
       !options.internalTask &&
       this.sessionWorkdirMatches(options, options.appSessionId)
     ) {
+      if (
+        execution.backend === 'antigravity' &&
+        result?.sessionId &&
+        !result.failed &&
+        !options.secret &&
+        !isSecretSession(options.appSessionId) &&
+        getSessionEntry(options.appSessionId)?.modelExecution?.turnId === execution.turnId
+      ) {
+        // Optional usage collection must never delay a reply or fail a completed turn.
+        void refreshAgyContext(
+          options.appSessionId,
+          result.sessionId,
+          canonicalizeWorkdir(options.workdir ?? this.workdir),
+          Date.parse(execution.startedAt)
+        ).catch(() => undefined);
+      }
       attachResponseModelExecution(
         options.workdir ?? this.workdir,
         options.appSessionId,

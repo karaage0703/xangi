@@ -1966,6 +1966,13 @@ Agy 1.1.28はprint timeout時に途中回答を返し、終了コード0・`SUCC
 
 Agy 1.1.27以降のJSON / stream-json最終結果に`denied_actions`がある場合、回答本文に権限不足で未実行となった操作の通知を追加します。`SUCCESS`でも本文が空なら、この通知を回答として返します。通知のためにタスクを再実行したり、権限を自動変更したりはしません。旧版でこのフィールドがない場合は従来どおりです。
 
+個人ログインの場合、Agy 1.5.28以降では `agy login --status` で認証状態を確認できます。Raspberry PiなどにSSHで接続している場合は、接続先で `agy login --no-browser` を実行し、表示されたURLを手元のブラウザーで開き、認証コードを接続先の端末に入力します。xangiの認証状態の確認も `agy login --status` を優先し、旧版がコマンドまたはオプションを拒否した場合のみ `agy models` を使います。APIキー設定時は個人ログインを確認しません。
+
+ChatとMonitorの会話別コンテキスト表示では、statuslineの `current_usage` の入力・出力・キャッシュ分を合計し、モデル容量に対する割合を表示します。`Agy 50%` などの値はAgyが報告した使用率です。1.5.30以降は自動圧縮の上限が基準となるため、モデル容量に対する割合とは異なる場合があります。使用率しかないときはトークン数を逆算しません。個人ログインのAgy 1.5.31以降（1.x）では、通常会話の完了時に新しい計測値がなければ、バックグラウンドでACPの `/usage` から会話の使用量を取得します。履歴の再生やモデル呼び出しは行いません。未対応の場合や取得失敗時は既存の表示を維持します。APIキー利用時やシークレット会話ではこの補完を行いません。
+使用率だけを別のxangiに送る場合、旧版のMonitorではその会話のコンテキスト使用量が「未取得」と表示されます。
+
+Chatのバーは先頭の割合と同じ基準です。トークン数がある場合はモデル容量に対する割合、ない場合は[Agyの報告値](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30)を示します。
+
 statuslineの`conversation_title`は、`conversation_id`が一致する最新のAntigravityセッションへ補助情報として保存し、Monitor詳細の「AI側の会話名」に表示します。xangiのタイトルは上書きしません。反映は利用量取得時に行い、既存のstatusline設定をそのまま使用できます。
 
 Monitorは、Agy 1.5.22以降の `agy usage --output-format json` で会話を開始せずに利用量を取得します。旧版が `usage` サブコマンドを未対応として拒否した場合だけ、`agy --print /usage --output-format json` を使います。取得できなければstatuslineの保存値へフォールバックします。いずれも表示名ではなく枠IDで「Gemini共通枠」「Gemini 4 Argon」「Claude・GPT共通枠」を識別します。Agy 1.4.0の実出力で確認したArgonの `gemini-argon-wtu-weekly` は「専用枠」として週次使用率とリセット日時を表示し、5時間枠は補いません。公式説明ではProのArgonは別枠、Ultraでは大きなGemini枠に含まれます。プラン名から枠を推定せず、公式データに返った枠だけを表示します。未知の枠も消さずに残します。

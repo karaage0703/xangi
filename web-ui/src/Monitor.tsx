@@ -9,6 +9,7 @@ import { AppTopbar } from './AppTopbar';
 import { ConfirmDialog } from './ConfirmDialog';
 import { sessionPath } from './sessionPermalink';
 import { coalesceRefresh } from './monitorRefresh';
+import { formatContextUsage, type ContextUsage } from './chatPresentation';
 
 export interface MonitorActivityHistory {
   state: string;
@@ -41,9 +42,7 @@ interface MonitorOrigin {
   threadName?: string;
 }
 
-interface MonitorContextUsage {
-  usedTokens: number;
-  contextWindow: number;
+interface MonitorContextUsage extends ContextUsage {
   updatedAt: string;
 }
 
@@ -1336,9 +1335,7 @@ export function Monitor() {
                   [
                     'context',
                     'コンテキスト',
-                    selected.contextUsage
-                      ? `${selected.contextUsage.usedTokens.toLocaleString()} / ${selected.contextUsage.contextWindow.toLocaleString()} (${Math.round((selected.contextUsage.usedTokens / selected.contextUsage.contextWindow) * 100)}%)`
-                      : '未取得',
+                    formatContextUsage(selected.contextUsage) ?? '未取得',
                   ],
                   ...(typeof selected.estimatedCost?.value === 'number'
                     ? [

@@ -30,13 +30,32 @@ export function resolveDisplayedSessionTitle(
   return summaryTitle || detailTitle;
 }
 
-export function formatContextUsage(usage?: {
-  usedTokens: number;
+export interface ContextUsage {
+  source?: string;
+  usedTokens?: number;
+  providerPercent?: number;
   contextWindow: number;
-}): string | undefined {
-  if (!usage || usage.contextWindow <= 0 || usage.usedTokens < 0) return undefined;
-  const percent = Math.min(100, Math.round((usage.usedTokens / usage.contextWindow) * 100));
-  return `${usage.usedTokens.toLocaleString()} / ${usage.contextWindow.toLocaleString()} (${percent}%)`;
+}
+
+export function contextProgressPercent(usage: ContextUsage): number | undefined {
+  if (usage.contextWindow <= 0) return undefined;
+  if (usage.usedTokens === undefined) return usage.providerPercent;
+  if (usage.usedTokens < 0) return undefined;
+  return Math.min(100, (usage.usedTokens / usage.contextWindow) * 100);
+}
+
+export function formatContextUsage(usage?: ContextUsage): string | undefined {
+  if (!usage) return undefined;
+  const percent = contextProgressPercent(usage);
+  if (percent === undefined) return undefined;
+  const label = usage.source === 'antigravity-statusline' ? 'Agy' : 'プロバイダー';
+  const reported =
+    usage.providerPercent === undefined
+      ? undefined
+      : `${label} ${Math.round(usage.providerPercent)}%`;
+  if (usage.usedTokens === undefined) return reported;
+  const raw = `${usage.usedTokens.toLocaleString()} / ${usage.contextWindow.toLocaleString()} (${Math.round(percent)}%)`;
+  return reported ? `${raw} · ${reported}` : raw;
 }
 
 export function jsonInit(method: string, body?: unknown): RequestInit {

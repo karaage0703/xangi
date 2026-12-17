@@ -8,6 +8,42 @@ function detected(id: DetectedBackend['id']): DetectedBackend {
 }
 
 describe('backend authentication status', () => {
+  it.each([
+    [0, 'Signed in as private@example.com', false, 'logged-in'],
+    [1, 'Error: not signed in', false, 'not-authenticated'],
+    [2, 'network unavailable', false, 'unknown'],
+    [1, '', true, 'unknown'],
+  ] as const)('checks Agy login status (%s, %s)', async (exitCode, output, timedOut, expected) => {
+    const runCommand = vi.fn(async () => ({ exitCode, output, timedOut }));
+    const statuses = await backendAuthenticationSnapshot(new Set(), {
+      detectedBackends: [detected('antigravity')],
+      runCommand,
+    });
+    expect(statuses.find((item) => item.id === 'antigravity')?.state).toBe(expected);
+    expect(runCommand).toHaveBeenCalledExactlyOnceWith('/tools/agy', ['login', '--status']);
+    expect(JSON.stringify(statuses)).not.toContain('private@example.com');
+  });
+
+  it.each([
+    'Error: unexpected argument "login".\nPrompts are read only from -p',
+    'Error: unknown command "login" for "agy"',
+    'flag provided but not defined: -status',
+  ])('falls back to models for unsupported Agy login: %s', async (output) => {
+    const runCommand = vi
+      .fn()
+      .mockResolvedValueOnce({ exitCode: 2, output, timedOut: false })
+      .mockResolvedValueOnce({ exitCode: 0, output: 'Gemini', timedOut: false });
+    const statuses = await backendAuthenticationSnapshot(new Set(), {
+      detectedBackends: [detected('antigravity')],
+      runCommand,
+    });
+    expect(statuses.find((item) => item.id === 'antigravity')?.state).toBe('logged-in');
+    expect(runCommand.mock.calls).toEqual([
+      ['/tools/agy', ['login', '--status']],
+      ['/tools/agy', ['models']],
+    ]);
+  });
+
   it('reports an Agy API key without probing the personal login', async () => {
     const runCommand = vi.fn();
     const statuses = await backendAuthenticationSnapshot(new Set(['GEMINI_API_KEY']), {

@@ -61,7 +61,6 @@ const AUTH_PROBES: Record<string, readonly string[]> = {
   'claude-code': ['auth', 'status'],
   cursor: ['status'],
   grok: ['models'],
-  antigravity: ['models'],
 };
 
 const UPDATE_COMMANDS: Record<string, readonly string[]> = {
@@ -155,6 +154,25 @@ function commandProbeState(backendId: string, result: CommandResult): BackendAut
   return AUTHENTICATION_ERROR.test(result.output) ? 'not-authenticated' : 'unknown';
 }
 
+async function probeAntigravity(
+  executable: string,
+  run: typeof runCommand
+): Promise<BackendAuthenticationState> {
+  const result = await run(executable, ['login', '--status']);
+  if (result.timedOut || result.exitCode === null) return 'unknown';
+  if (result.exitCode === 0) return 'logged-in';
+  // Older Agy versions can reject either the subcommand or its flag first.
+  const unsupported =
+    /^(?:error:\s*)?(?:unexpected argument|unknown (?:command|subcommand))\s+["']login["']/im.test(
+      result.output
+    ) ||
+    /^(?:error:\s*)?(?:flags? provided but not defined|unknown (?:flag|option)):\s*--?status\b/im.test(
+      result.output
+    );
+  if (unsupported) return commandProbeState('antigravity', await run(executable, ['models']));
+  return result.exitCode === 1 ? 'not-authenticated' : 'unknown';
+}
+
 async function probeCopilot(): Promise<BackendAuthenticationState> {
   const client = new CopilotClient();
   try {
@@ -190,8 +208,10 @@ export async function backendAuthenticationSnapshot(
       let state: BackendAuthenticationState = 'not-installed';
 
       if (detectedBackend) {
-        if (backend.id === 'antigravity' && apiKeyConfigured) {
-          state = 'api-key';
+        if (backend.id === 'antigravity') {
+          state = apiKeyConfigured
+            ? 'api-key'
+            : await probeAntigravity(detectedBackend.executable, commandRunner);
         } else if (backend.id === 'github-copilot') {
           state = await copilotProbe();
         } else {

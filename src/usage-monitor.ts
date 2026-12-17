@@ -463,6 +463,34 @@ export function parseAgyUsageOutput(output: string): AccountUsageGroup[] {
   return sortAntigravityQuotaGroups(groups);
 }
 
+function parseAgyContext(window: AntigravityStatusPayload['context_window']) {
+  const contextWindow = window?.context_window_size;
+  if (
+    typeof contextWindow !== 'number' ||
+    !Number.isSafeInteger(contextWindow) ||
+    contextWindow <= 0
+  )
+    return;
+  // Since 1.5.30 the percentage uses the auto-compaction ceiling, not raw capacity.
+  const percent = window?.used_percentage;
+  const providerPercent =
+    typeof percent === 'number' && percent >= 0 && percent <= 100 ? percent : undefined;
+  const current = window?.current_usage;
+  const counts = [
+    current?.input_tokens,
+    current?.output_tokens,
+    current?.cache_creation_input_tokens,
+    current?.cache_read_input_tokens,
+  ].filter((value): value is number => value !== undefined);
+  const total =
+    counts.length && counts.every((value) => Number.isSafeInteger(value) && value >= 0)
+      ? counts.reduce((sum, value) => sum + value, 0)
+      : undefined;
+  const usedTokens = Number.isSafeInteger(total) ? total : undefined;
+  if (usedTokens === undefined && providerPercent === undefined) return;
+  return { contextWindow, usedTokens, providerPercent };
+}
+
 export function parseAntigravityStatus(
   payload: unknown,
   now?: number
@@ -470,7 +498,7 @@ export function parseAntigravityStatus(
   groups: AccountUsageGroup[];
   conversationId?: string;
   conversationTitle?: string;
-  context?: { usedTokens: number; contextWindow: number };
+  context?: ReturnType<typeof parseAgyContext>;
   estimatedCost?: number;
 } {
   const status = payload as AntigravityStatusPayload;
@@ -519,17 +547,6 @@ export function parseAntigravityStatus(
       (left, right) => (left.windowDurationMins ?? 999_999) - (right.windowDurationMins ?? 999_999)
     );
   }
-  const contextWindow = status?.context_window?.context_window_size;
-  const current = status?.context_window?.current_usage;
-  const usedTokens =
-    typeof status?.context_window?.used_percentage === 'number' && typeof contextWindow === 'number'
-      ? Math.round((status.context_window.used_percentage / 100) * contextWindow)
-      : current
-        ? (current.input_tokens ?? 0) +
-          (current.output_tokens ?? 0) +
-          (current.cache_creation_input_tokens ?? 0) +
-          (current.cache_read_input_tokens ?? 0)
-        : undefined;
   return {
     groups,
     conversationId: status?.conversation_id,
@@ -539,27 +556,32 @@ export function parseAntigravityStatus(
     ...(typeof status?.cost === 'number' && Number.isFinite(status.cost) && status.cost >= 0
       ? { estimatedCost: status.cost }
       : {}),
-    context:
-      typeof usedTokens === 'number' && typeof contextWindow === 'number' && contextWindow > 0
-        ? { usedTokens, contextWindow }
-        : undefined,
+    context: parseAgyContext(status?.context_window),
   };
 }
 
-export function applyAntigravitySessionUsage(parsed: {
-  conversationId?: string;
-  conversationTitle?: string;
-  context?: { usedTokens: number; contextWindow: number };
-  estimatedCost?: number;
-}): { contextUpdated: boolean; costUpdated: boolean } {
+export function applyAntigravitySessionUsage(
+  parsed: {
+    conversationId?: string;
+    conversationTitle?: string;
+    context?: ReturnType<typeof parseAgyContext>;
+    estimatedCost?: number;
+  },
+  measuredAt?: number
+): { contextUpdated: boolean; costUpdated: boolean } {
   if (!parsed.conversationId) return { contextUpdated: false, costUpdated: false };
   updateSessionProviderTitle('antigravity', parsed.conversationId, parsed.conversationTitle);
   return {
     contextUpdated: parsed.context
-      ? updateSessionContextUsageByProviderSession('antigravity', parsed.conversationId, {
-          ...parsed.context,
-          source: 'antigravity-statusline',
-        })
+      ? updateSessionContextUsageByProviderSession(
+          'antigravity',
+          parsed.conversationId,
+          {
+            ...parsed.context,
+            source: 'antigravity-statusline',
+          },
+          measuredAt
+        )
       : false,
     costUpdated:
       parsed.estimatedCost !== undefined
@@ -749,7 +771,7 @@ export function resetAntigravityUsageState(): void {
   antigravityState = { fetchedAt: 0 };
 }
 
-async function readAntigravitySnapshotUsage(): Promise<AccountUsageProvider> {
+async function readAntigravitySnapshotUsage(): Promise<AccountUsageProvider | undefined> {
   const dataDir =
     process.env.DATA_DIR || resolve(process.env.WORKSPACE_PATH || process.cwd(), '.xangi');
   const statusPath = join(dataDir, 'antigravity-status.json');
@@ -762,8 +784,8 @@ async function readAntigravitySnapshotUsage(): Promise<AccountUsageProvider> {
   const payload = JSON.parse(await readFile(statusPath, 'utf8'));
   const parsed = parseAntigravityStatus(payload, Date.now());
   const groups = parsed.groups;
-  applyAntigravitySessionUsage(parsed);
-  if (!groups.length) throw new Error('Antigravity status payload has no quota');
+  applyAntigravitySessionUsage(parsed, statusStat?.mtime.getTime());
+  if (!groups.length) return undefined;
   return {
     id: 'antigravity',
     label: 'Antigravity',
@@ -786,9 +808,12 @@ export async function readAntigravityUsage(
   }
 
   const fetchPromise = (async () => {
+    // Live quota lacks session context. Apply the optional snapshot independently.
+    const snapshot = readAntigravitySnapshotUsage().catch(() => undefined);
     try {
       const output = await runner();
       const groups = parseAgyUsageOutput(output);
+      await snapshot;
       const provider: AccountUsageProvider = {
         id: 'antigravity',
         label: 'Antigravity',
@@ -799,8 +824,10 @@ export async function readAntigravityUsage(
       antigravityState.cached = provider;
       antigravityState.fetchedAt = now;
       return provider;
-    } catch {
-      return await readAntigravitySnapshotUsage();
+    } catch (error) {
+      const fallback = await snapshot;
+      if (!fallback) throw error;
+      return fallback;
     } finally {
       antigravityState.inFlight = undefined;
     }
