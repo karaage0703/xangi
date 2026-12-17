@@ -1934,7 +1934,8 @@ When an Agy 1.1.27+ JSON or stream-json final result contains `denied_actions`, 
 
 For personal sign-in, Agy 1.5.28 and later support `agy login --status`. Over SSH (for example, on a Raspberry Pi), run `agy login --no-browser` on the remote host, open the displayed URL in your local browser and paste the authorization code into the remote terminal. xangi checks `agy login --status` first and uses `agy models` only when an older CLI rejects the command or flag. API key mode skips the personal login check.
 
-Chat and Monitor sum the input, output and cache counts in statusline `current_usage` and show the percentage of raw model capacity. The separate `Agy 50%` figure is reported by Agy. Since 1.5.30 it uses the auto-compaction ceiling, so the percentages can differ. xangi never infers token counts from a percentage alone. Session details require statusline setup even when live account quotas are available.
+Chat and Monitor sum the input, output and cache counts in statusline `current_usage` and show the percentage of raw model capacity. The separate `Agy 50%` figure is reported by Agy. Since 1.5.30 it uses the auto-compaction ceiling, so the percentages can differ. xangi never infers token counts from a percentage alone. With personal sign-in on Agy 1.x starting at 1.5.31, completed conversations without a fresh measurement use ACP `/usage` in the background. This does not replay history or call the model. Unsupported versions and failed probes leave the display unchanged. API key mode and secret conversations skip this check.
+When only a percentage is available, older Monitor versions on connected instances show the conversation’s context usage as unavailable.
 
 The Chat progress bar matches the first percentage: the share of raw model capacity when token counts are available, otherwise [the percentage reported by Agy](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30).
 

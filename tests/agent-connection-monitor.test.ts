@@ -222,3 +222,31 @@ it('publishes activity and reservation changes and releases observers on shutdow
     else Reflect.deleteProperty(process, 'connected');
   }
 });
+
+it('hides percentage-only usage from legacy monitors and restores it on current receivers', async () => {
+  vi.useFakeTimers();
+  const store = new AgentConnectionMonitor();
+  const contextUsage = {
+    contextWindow: 1000,
+    providerPercent: 50,
+    source: 'antigravity-statusline',
+    updatedAt: row().updatedAt,
+  };
+  let wire = { sessions: [] as Record<string, unknown>[] };
+  const publisher = createConnectionMonitorPublisher(
+    () => [{ ...row(), contextUsage: { ...contextUsage, privateField: 'hidden' } }],
+    (message, done) => {
+      wire = JSON.parse(JSON.stringify(message));
+      done();
+    }
+  );
+  publisher.request();
+  await vi.advanceTimersByTimeAsync(150);
+  publisher.stop();
+  expect(wire.sessions[0]).not.toHaveProperty('contextUsage');
+  expect(JSON.stringify(wire)).not.toContain('privateField');
+  store.receive('a', 'agent-a', wire);
+  const received = store.sessions()[0].contextUsage as ContextUsage;
+  expect(received).toEqual(contextUsage);
+  expect(formatContextUsage(received)).toBe('Agy 50%');
+});

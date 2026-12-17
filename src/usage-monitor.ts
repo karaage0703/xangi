@@ -560,20 +560,28 @@ export function parseAntigravityStatus(
   };
 }
 
-export function applyAntigravitySessionUsage(parsed: {
-  conversationId?: string;
-  conversationTitle?: string;
-  context?: ReturnType<typeof parseAgyContext>;
-  estimatedCost?: number;
-}): { contextUpdated: boolean; costUpdated: boolean } {
+export function applyAntigravitySessionUsage(
+  parsed: {
+    conversationId?: string;
+    conversationTitle?: string;
+    context?: ReturnType<typeof parseAgyContext>;
+    estimatedCost?: number;
+  },
+  measuredAt?: number
+): { contextUpdated: boolean; costUpdated: boolean } {
   if (!parsed.conversationId) return { contextUpdated: false, costUpdated: false };
   updateSessionProviderTitle('antigravity', parsed.conversationId, parsed.conversationTitle);
   return {
     contextUpdated: parsed.context
-      ? updateSessionContextUsageByProviderSession('antigravity', parsed.conversationId, {
-          ...parsed.context,
-          source: 'antigravity-statusline',
-        })
+      ? updateSessionContextUsageByProviderSession(
+          'antigravity',
+          parsed.conversationId,
+          {
+            ...parsed.context,
+            source: 'antigravity-statusline',
+          },
+          measuredAt
+        )
       : false,
     costUpdated:
       parsed.estimatedCost !== undefined
@@ -776,7 +784,7 @@ async function readAntigravitySnapshotUsage(): Promise<AccountUsageProvider | un
   const payload = JSON.parse(await readFile(statusPath, 'utf8'));
   const parsed = parseAntigravityStatus(payload, Date.now());
   const groups = parsed.groups;
-  applyAntigravitySessionUsage(parsed);
+  applyAntigravitySessionUsage(parsed, statusStat?.mtime.getTime());
   if (!groups.length) return undefined;
   return {
     id: 'antigravity',

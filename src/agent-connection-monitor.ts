@@ -105,6 +105,16 @@ function monitorMetadata(input: Row): Row {
   return row;
 }
 
+// Older monitors call usedTokens.toLocaleString() whenever contextUsage exists.
+function publishMetadata(input: Row): Row {
+  const row = monitorMetadata(input);
+  if (object(row.contextUsage) && row.contextUsage.usedTokens === undefined) {
+    row.contextUsagePercentOnly = row.contextUsage;
+    delete row.contextUsage;
+  }
+  return row;
+}
+
 /** Only display metadata crosses the process boundary, never Bot credentials or transcripts. */
 export class AgentConnectionMonitor {
   private sources = new Map<string, Row[]>();
@@ -152,7 +162,10 @@ export class AgentConnectionMonitor {
       if (seen.has(id)) continue;
       seen.add(id);
       const row: Row = {
-        ...monitorMetadata(input),
+        ...monitorMetadata({
+          ...input,
+          contextUsage: input.contextUsage ?? input.contextUsagePercentOnly,
+        }),
         id,
         connectionId,
         selectedAgentId:
@@ -224,7 +237,7 @@ export function createConnectionMonitorPublisher(
             type: 'agent-connection-monitor',
             sessions: snapshot()
               .filter((row) => typeof row.id === 'string' && !isSecretSession(row.id))
-              .map(monitorMetadata),
+              .map(publishMetadata),
           },
           done
         );

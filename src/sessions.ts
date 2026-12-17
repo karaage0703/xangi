@@ -49,7 +49,12 @@ export interface SessionContextUsage {
   providerPercent?: number;
   contextWindow: number;
   updatedAt: string;
-  source: 'codex-app-server' | 'claude-result' | 'antigravity-statusline' | 'copilot-sdk';
+  source:
+    | 'codex-app-server'
+    | 'claude-result'
+    | 'antigravity-statusline'
+    | 'antigravity-acp'
+    | 'copilot-sdk';
 }
 
 export interface SessionTokenUsage {
@@ -813,11 +818,18 @@ export function replaceSessionProgressCard(
 export function updateSessionContextUsageByProviderSession(
   backend: string,
   providerSessionId: string,
-  usage: Omit<SessionContextUsage, 'updatedAt'>
+  usage: Omit<SessionContextUsage, 'updatedAt'>,
+  measuredAt?: number
 ): boolean {
   const entry = findLatestSessionByProviderSession(backend, providerSessionId);
   // Polling the same statusline snapshot is not a new context measurement.
   const previous = entry?.contextUsage;
+  if (
+    previous?.source === 'antigravity-acp' &&
+    measuredAt !== undefined &&
+    measuredAt <= Date.parse(previous.updatedAt)
+  )
+    return false;
   if (
     previous?.source === usage.source &&
     previous.usedTokens === usage.usedTokens &&
