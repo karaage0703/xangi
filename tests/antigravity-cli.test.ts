@@ -90,6 +90,18 @@ describe('AntigravityRunner', () => {
     return (getMockProcesses as () => any[])();
   }
 
+  it.each([
+    ['run', 'gemini-4-neon-xhigh'],
+    ['stream', 'gemini-4-hydrogen-xhigh'],
+  ] as const)('keeps %s headless and selects XHigh by model ID', async (mode, model) => {
+    const { args } = await getSpawnArgs(new AntigravityRunner({ model }), mode);
+    expect(args).toContain('-p');
+    expect(args).not.toContain('--server');
+    expect(args).not.toContain('--no-server');
+    expect(args[args.indexOf('--model') + 1]).toBe(model);
+    expect(args).not.toContain('--effort');
+  });
+
   it('sends secret diagnostic logs to the null device', async () => {
     const { args } = await getSpawnArgs(new AntigravityRunner({}), 'run', { secret: true });
     expect(args).toEqual(

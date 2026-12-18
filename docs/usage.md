@@ -1950,7 +1950,17 @@ APIキーの利用枠・課金はGemini APIプロジェクトに紐づきます�
 
 Agy 1.5.7以降は、実行モードが未保存の場合、対応アカウントではヘッドレス実行もAutoで始まります。従来のDefaultを維持するには、`ANTIGRAVITY_MODE`を未指定にし、xangiと同じOSユーザーでAgyの `/config` → Agent Mode → Default を選びます（`agentMode: ""` が保存されます）。更新後は無人実行の代表タスクで権限の挙動を確認してください。`SKIP_PERMISSIONS=true`でも、保護対象コマンドや管理者ポリシーによる承認要件がなくなるわけではありません。
 
-Gemini 4 Hydrogen (XHigh) が `/models antigravity` に出る環境では、そのモデルID（`gemini-4-hydrogen-xhigh`）を選ぶことでXHighを利用できます。Antigravityの独立したeffort設定には `xhigh` を指定せず、effortは未指定にしてください。
+`/models antigravity` で「モデルIDで指定」と表示された場合は、一覧にあるモデルIDを選び、effortは未指定にしてください。Agy 1.6.0で確認した例は Gemini 4 Neon（`gemini-4-neon-xhigh`）と Hydrogen（`gemini-4-hydrogen-xhigh`）です。Low・Medium・Highも、対応するモデルID（例：`gemini-4-neon-high`）を選び、effortを未指定にすれば、その強度で実行できます。`agy --help` にある `none` / `xhigh` / `max` が全モデルで使えるとは限らないため、xangiのAntigravity向け独立effort設定は `low` / `medium` / `high` に限定しています。
+
+[Agy 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)以降、xangiが `-p` で開始した会話は、対話形式で再開するまでRemote Controlの会話一覧・通知・会話検索に既定で出ません。ローカルの `agy agentview` で確認できます。xangiは引き続き会話IDを指定して再開します。
+
+1.6.0の共有サーバー（`--server`）はローカルの対話セッション専用で、`-p` との併用は拒否されます。xangiのためにサーバーを起動したり、共有設定を変更したりする必要はありません。macOS / Linuxでは次の任意テストで、明示指定の拒否と、共有設定 `off` / `attach` / `auto-start` でのJSON・stream-json出力後のサーバー状態を確認できます。一時HOMEとダミーキーで組み込みの `/config` を使い、モデルには依頼しません。
+
+以下のテストには **Agy 1.6.0以降** が必要です。
+
+```sh
+XANGI_TEST_AGY_SHARED_SERVER="$(command -v agy)" npx vitest run tests/antigravity-shared-server.test.ts
+```
 
 タイムアウトの共通エラー通知は短文とし、途中回答を含めません。Discordの通常応答は途中回答を明示的に添え、2,000文字を超える場合は「…（以下省略）」を表示します。Telegramの通常応答は途中回答を分割して送ります。スケジュールやその他のコマンドの共通エラー通知は短文のみです。途中回答とJSONの生出力はErrorの通常のログ出力・JSON化には含めません。stderrの未知の `AGY_ERROR.reason` は診断用に保持するだけで、終了理由や再試行禁止とはみなしません。
 

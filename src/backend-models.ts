@@ -12,7 +12,7 @@ import {
   extractAntigravityOutputError,
   reportsUnsupportedOutputFormat,
 } from './antigravity-output.js';
-import { inferEffortFromModelName } from './backend-effort.js';
+import { getSupportedEffortLevelsForModel, inferEffortFromModelName } from './backend-effort.js';
 import type { AgentBackend } from './config.js';
 import { resolveExtensionAgentBackend } from './extensions.js';
 import { getSafeEnv } from './safe-env.js';
@@ -664,9 +664,14 @@ export function formatBackendModels(discovery: BackendModelDiscovery): string {
     const name =
       model.displayName && model.displayName !== model.id ? ` — ${model.displayName}` : '';
     const defaultLabel = model.isDefault ? ' (default)' : '';
-    const efforts = model.supportedEfforts?.length
-      ? ` [effort: ${model.supportedEfforts.join(', ')}]`
-      : '';
+    let efforts = '';
+    if (model.supportedEfforts?.length) {
+      const selectable =
+        discovery.backend === 'antigravity'
+          ? getSupportedEffortLevelsForModel('antigravity', model)
+          : model.supportedEfforts;
+      efforts = selectable.length ? ` [effort: ${selectable.join(', ')}]` : ' [モデルIDで指定]';
+    }
     lines.push(`- \`${model.id}\`${name}${defaultLabel}${efforts}`);
   }
   return lines.join('\n');

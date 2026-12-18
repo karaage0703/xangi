@@ -1916,7 +1916,17 @@ Usage and billing belong to the Gemini API project. With a key configured, Monit
 
 Starting with Agy 1.5.7, headless runs without a saved agent mode start in Auto where available. To retain Default, leave `ANTIGRAVITY_MODE` unset and select Default under Agent Mode in Agy's `/config` as the same OS user that runs xangi. This saves `agentMode: ""`. After upgrading, check permissions with a representative unattended task. `SKIP_PERMISSIONS=true` does not bypass protected commands or administrator approval policies.
 
-When `/models antigravity` lists Gemini 4 Hydrogen (XHigh), select its model ID (`gemini-4-hydrogen-xhigh`) and leave effort unset. XHigh is selected by the model ID, not by a separate Antigravity effort setting.
+When `/models antigravity` shows “モデルIDで指定” (select by model ID), choose the listed ID and leave effort unset. Examples observed on Agy 1.6.0 include Gemini 4 Neon (`gemini-4-neon-xhigh`) and Hydrogen (`gemini-4-hydrogen-xhigh`). You can also select Low, Medium or High by choosing the corresponding model ID (for example, `gemini-4-neon-high`) and leaving effort unset. The `none`, `xhigh` and `max` values in `agy --help` are not guaranteed for every model, so xangi limits independent Antigravity effort settings to `low`, `medium` and `high`.
+
+Since [Agy 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0), conversations started by xangi with `-p` are hidden by default from Remote Control lists, notifications and conversation search until resumed interactively. Find them locally with `agy agentview`. xangi still resumes conversations by ID.
+
+In 1.6.0, `--server` is for interactive local sessions only and is rejected with `-p`. No server startup or shared settings changes are needed for xangi. On macOS or Linux, this optional test checks the explicit rejection and server status after JSON and stream-json output for `off`, `attach` and `auto-start`. It uses the built-in `/config` command with a temporary HOME and dummy key, without prompting a model.
+
+The following test requires **Agy 1.6.0 or later**.
+
+```sh
+XANGI_TEST_AGY_SHARED_SERVER="$(command -v agy)" npx vitest run tests/antigravity-shared-server.test.ts
+```
 
 Shared timeout error notifications stay short and exclude the partial answer. Ordinary Discord replies explicitly include it, adding an omission marker when the combined message exceeds 2,000 characters. Ordinary Telegram replies split the partial answer into messages. Scheduled runs and other commands using shared error notifications show only the short notice. Partial answers and raw JSON output are excluded from ordinary Error inspection and JSON serialization. Unknown stderr `AGY_ERROR.reason` values remain diagnostic-only and do not impose a termination reason or prohibit retry.
 
