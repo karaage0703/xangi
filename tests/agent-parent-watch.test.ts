@@ -113,3 +113,28 @@ it('never recovers untracked historical results or progress, even with old attem
   store.markFailed(run.id, 'explicit new execution');
   expect(parentDeliveryDue(store.get(run.id)!)).toBe(true);
 });
+
+it('does not repeat a fallback when two watcher passes overlap', async () => {
+  for (const run of [create(), create()]) {
+    store.markFailed(run.id, 'failure');
+    for (let i = 0; i < 3; i++) store.markParentDeliveryAttempt(run.id);
+  }
+  const send = vi.fn().mockResolvedValue(undefined);
+  const opts = { store, destination, notify: vi.fn(), send };
+  await Promise.all([checkAgentParents(opts), checkAgentParents(opts)]);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(new Set(send.mock.calls.map((call) => call[2])).size).toBe(2);
+});
+
+it('drops progress for work completed during another notification', async () => {
+  const run = store.markRunning(create().id);
+  const other = store.markFailed(create().id, 'failure');
+  for (let i = 0; i < 3; i++) store.markParentDeliveryAttempt(other.id);
+  vi.advanceTimersByTime(180000);
+  const send = vi.fn(async () => {
+    store.markSucceeded(run.id, { result: 'done', sessionId: 'provider' });
+  });
+  await checkAgentParents({ store, destination, notify: vi.fn(), send });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(store.get(run.id)?.parentProgressAt).toBeUndefined();
+});

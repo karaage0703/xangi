@@ -108,8 +108,11 @@ export class DiscordPendingMessages {
       entry.state = 'cancelled';
       clearTimeout(entry.expiry);
       this.entries.delete(entry.reply.id);
-      await interaction.deferUpdate();
-      await this.update(entry, '送信予約をキャンセルしました。');
+      try {
+        await interaction.deferUpdate();
+      } finally {
+        await this.update(entry, '送信予約をキャンセルしました。');
+      }
       return;
     }
     if (interaction.customId !== `${PENDING_MESSAGE_PREFIX}send` || entry.state !== 'offered') {

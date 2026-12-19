@@ -63,6 +63,7 @@ describe('view_image', () => {
       await internal.executeToolCalls(
         session,
         calls,
+        true,
         'c',
         's',
         0,

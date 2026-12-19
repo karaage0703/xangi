@@ -760,6 +760,8 @@ A dedicated Bot's `system_restart` uses request-correlated IPC in `agent-connect
 
 ### Scheduler (scheduler.ts)
 
+Disabling the scheduler stops existing automatic timers and retains the schedules. After re-enabling, newly added schedules also run automatically.
+
 The parent instance owns schedule storage, edits, and timers. In the Web Schedules form, selecting a destination previews the Agent and destination. The list shows the Agent, destination, and next run for all schedules. Discord and Slack schedules use the destination channel’s current Agent and its workspace and execution settings. Dedicated Bots execute requests from the parent. Register any needed schedules from old dedicated-Bot stores in the parent instance.
 
 When the scheduled Agent has a dedicated Discord/Slack connection, the parent delegates through `agent-connection-schedules.ts` before posting from the shared Bot. The parent retains schedules and the duplicate-run guard; `agent-connection-runtime.ts` selects one enabled child matching the Agent and service. The child's registered platform runner uses its own Bot credentials and Agent configuration. Schedules are neither copied nor moved.
@@ -1092,6 +1094,8 @@ services:
 ### Session Management
 
 Sessions are managed using xangi's own `appSessionId`. The backend's `providerSessionId` (e.g., Claude Code's session_id) is saved after the response.
+
+Session saves write a temporary file in the same directory before replacing `sessions.json`. Attempting to resume a missing session leaves the current conversation route unchanged.
 
 **sessions.json Structure:**
 

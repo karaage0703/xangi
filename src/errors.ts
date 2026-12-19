@@ -11,6 +11,16 @@ export class ValidationError extends Error {
   }
 }
 
+export class CodexTimeoutError extends Error {
+  constructor(
+    public readonly phase: 'turn' | 'interrupt',
+    public readonly timeoutMs: number
+  ) {
+    super(`Codex ${phase} timed out after ${timeoutMs}ms`);
+    this.name = 'CodexTimeoutError';
+  }
+}
+
 /** A model request has its own budget, distinct from the enclosing turn. */
 export class LlmTimeoutError extends Error {
   constructor(
@@ -178,6 +188,10 @@ export function formatAgentErrorForUser(error: unknown, opts?: { timeoutMs?: num
     case 'cancelled':
       return '🛑 タスクを停止しました';
     case 'timeout':
+      if (error instanceof CodexTimeoutError) {
+        const target = error.phase === 'interrupt' ? '停止待ち' : 'ターン全体';
+        return `⏱️ Codex の${target}がタイムアウトしました（${error.timeoutMs / 1000}秒）`;
+      }
       if (error instanceof LlmTimeoutError) {
         return `⏱️ LLM${error.streaming ? '受信待ち' : '応答待ち'}がタイムアウトしました（${Math.round(error.timeoutMs / 1000)}秒）`;
       }

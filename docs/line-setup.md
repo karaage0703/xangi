@@ -60,6 +60,8 @@ LINE_IDLE_RESET_HOURS=4                   # 何時間 idle で切るか (小数�
 # LINE_RESET_TEXT_PATTERNS=/reset,リセット,最初から,はじめから   # 上書きする場合のみ
 ```
 
+明示的なリセット（既定は `/reset`、`/new`、`/clear`）では、キュー待ちや添付取得中の発言を破棄します。すでに実行を開始したエージェントは停止しません。
+
 LINE userId は LINE 内のユーザ識別子 (`U` で始まる 33 文字)。友だち追加して話しかけた時、xangi のログに `[xangi-line] user Uxxxx... not in allowlist, ignoring` と表示されるので、それを `LINE_ALLOWED_USER` に追加して再起動する。
 
 ## 5. 公開エンドポイント (Tailscale Funnel 例)

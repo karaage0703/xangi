@@ -8,7 +8,7 @@ interface TimeoutResource {
   timeoutMs: number;
   startedAt: number;
   timer: NodeJS.Timeout;
-  onTimeout: () => void;
+  onTimeout: (timeoutMs: number) => void;
 }
 
 /**
@@ -60,7 +60,7 @@ export class TimeoutController extends EventEmitter {
    * 既存リソースがあれば silent に置き換える (再起動扱い)。
    * タイマー発火時は onTimeout を呼んだ後 'timeout-cleared' (reason: 'timeout') を emit。
    */
-  start(channelId: string, onTimeout: () => void): void {
+  start(channelId: string, onTimeout: (timeoutMs: number) => void): void {
     this.clearInternal(channelId, 'silent');
     const now = Date.now();
     const timeoutAt = now + this.baseTimeoutMs;
@@ -103,7 +103,7 @@ export class TimeoutController extends EventEmitter {
     if (!r) return;
     this.resources.delete(channelId);
     try {
-      r.onTimeout();
+      r.onTimeout(r.timeoutMs);
     } catch (e) {
       console.error(`[timeout-controller] onTimeout threw for ${channelId}:`, e);
     }

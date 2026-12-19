@@ -1,3 +1,4 @@
+import { supportsTextOnly, textOnly } from './text-only.js';
 import { sharedDelegationDefaults } from './agent-connection-work.js';
 import {
   proxyConnectionSession,
@@ -3372,6 +3373,35 @@ ${delegatedTeam.prompt}`
       });
       return;
     }
+    if (url === '/api/text-only/chat' && req.method === 'POST') {
+      const abort = new AbortController();
+      res.once('close', () => abort.abort());
+      try {
+        const body = await readBody(req);
+        const entry = getSessionEntry(String(body.appSessionId || ''));
+        const agent = webProjects.teamAgents().find((a) => a.id === body.agentId);
+        if (
+          !entry ||
+          entry.platform !== 'web' ||
+          entry.closedAt ||
+          !agent ||
+          entry.selectedAgentId !== agent.id ||
+          !supportsTextOnly(agent) ||
+          agent.model !== body.model ||
+          typeof body.message !== 'string' ||
+          !body.message.trim()
+        ) {
+          sendJson(res, 403, { error: 'Text-only agent required' });
+          return;
+        }
+        const response = await textOnly(agent, body.message, abort.signal);
+        res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
+        res.end('event: done\ndata: ' + JSON.stringify({ response }) + '\n\n');
+      } catch {
+        if (!res.destroyed) sendJson(res, 502, { error: 'Text-only request failed' });
+      }
+      return;
+    }
     if (url === '/api/agents' && req.method === 'GET') {
       const workspaces = new Map<string, Promise<WorkspaceEntry | undefined>>();
       const portraits = new Map<string, string>();
@@ -3394,6 +3424,7 @@ ${delegatedTeam.prompt}`
           }
           return {
             ...agent,
+            textOnlyV1: supportsTextOnly(agent),
             workChannel: agentWorkChannel(agent.id) || null,
             avatarUrl: findAgentAvatar(dataDir, agent.id)?.url,
             petPortraitUrl,

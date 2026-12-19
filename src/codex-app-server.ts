@@ -5,8 +5,9 @@ import {
   validateAnswer,
   userInputTimeoutNotice,
 } from './user-input.js';
+import { CodexTimeoutError } from './errors.js';
 import { codexFileChanges } from './file-changes.js';
-import { readCodexTurnEvidence } from './codex-model-evidence.js';
+import { readCodexTurnEvidence, type CodexTurnEvidence } from './codex-model-evidence.js';
 import { updateSessionContextUsage } from './sessions.js';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -23,7 +24,6 @@ const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 interface Pending {
   resolve: (v: Obj) => void;
   reject: (e: Error) => void;
-  timer: NodeJS.Timeout;
 }
 interface Turn {
   threadId: string;
@@ -52,7 +52,6 @@ export class CodexAppServerRunner extends CliRunnerBase {
   protected readonly displayName = 'Codex App Server';
   protected readonly logPrefix = 'codex-app-server';
   private child?: ChildProcessWithoutNullStreams;
-  private starting?: Promise<void>;
   private sequence = 0;
   private pending = new Map<number, Pending>();
   private loaded = new Map<string, { skip: boolean; sandbox: Obj }>();
@@ -73,17 +72,8 @@ export class CodexAppServerRunner extends CliRunnerBase {
   private mark(stage: string, callbacks?: StreamCallbacks) {
     callbacks?.onTraceEvent?.({ type: 'transport_timing', stage });
   }
-  async warm(): Promise<void> {
-    if (this.starting) return this.starting;
-    this.starting = this.start();
-    try {
-      await this.starting;
-    } catch (error) {
-      this.starting = undefined;
-      throw error;
-    }
-  }
-  private async start() {
+  private async warm() {
+    if (this.child) return;
     const env = buildCliEnv(this.channelId, this.runnerPlatform, this.workdir);
     // Enable only the retry diagnostic required for progress; raw lines are never logged.
     env.RUST_LOG = `${env.RUST_LOG ?? 'warn'},codex_core::responses_retry=warn`;
@@ -163,8 +153,7 @@ export class CodexAppServerRunner extends CliRunnerBase {
   private rpc(method: string, params: Obj): Promise<Obj> {
     return new Promise((resolve, reject) => {
       const id = ++this.sequence;
-      const timer = setTimeout(() => this.fail(new Error('App-server RPC timed out')), 15_000);
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject });
       try {
         this.write({ id, method, params });
       } catch {
@@ -176,7 +165,6 @@ export class CodexAppServerRunner extends CliRunnerBase {
     if (typeof message.id === 'number' && !message.method) {
       const p = this.pending.get(message.id);
       if (!p) return;
-      clearTimeout(p.timer);
       this.pending.delete(message.id);
       if (message.error) p.reject(new Error('App-server request rejected'));
       else p.resolve(obj(message.result));
@@ -461,6 +449,9 @@ export class CodexAppServerRunner extends CliRunnerBase {
   private finish(error?: Error) {
     const t = this.turn;
     this.clearRetryStatus();
+    // Only one turn runs at a time. Completion can precede the interrupt response.
+    for (const p of this.pending.values()) p.reject(error ?? new Error('Codex turn ended'));
+    this.pending.clear();
     if (!t) return;
     t.inputAbort.abort();
     this.turn = undefined;
@@ -471,13 +462,7 @@ export class CodexAppServerRunner extends CliRunnerBase {
   private fail(error: Error) {
     const child = this.child;
     this.child = undefined;
-    this.starting = undefined;
     this.loaded.clear();
-    for (const p of this.pending.values()) {
-      clearTimeout(p.timer);
-      p.reject(error);
-    }
-    this.pending.clear();
     this.finish(error);
     if (child?.pid) {
       try {
@@ -502,10 +487,11 @@ export class CodexAppServerRunner extends CliRunnerBase {
       this.finish(new Error('Request cancelled by user'));
       return true;
     }
-    t.stopTimer = setTimeout(() => this.fail(new Error('Codex interrupt timed out')), 5_000);
-    void this.rpc('turn/interrupt', { threadId: t.threadId, turnId: t.turnId }).catch(() =>
-      this.fail(new Error('Codex interrupt failed'))
-    );
+    const graceMs = 5_000;
+    t.stopTimer = setTimeout(() => this.fail(new CodexTimeoutError('interrupt', graceMs)), graceMs);
+    void this.rpc('turn/interrupt', { threadId: t.threadId, turnId: t.turnId }).catch(() => {
+      if (this.turn === t) this.fail(new Error('Codex interrupt failed'));
+    });
     return true;
   }
   shutdown() {
@@ -531,7 +517,14 @@ export class CodexAppServerRunner extends CliRunnerBase {
     if (this.running) throw new Error('Codex conversation already active');
     this.running = true;
     const startedAt = new Date().toISOString();
-    this.timeoutController.start(this.channelId, () => this.cancel());
+    let skipEvidence: (() => void) | undefined;
+    this.timeoutController.start(this.channelId, (timeoutMs) => {
+      if (skipEvidence) {
+        skipEvidence();
+        return;
+      }
+      this.fail(new CodexTimeoutError('turn', timeoutMs));
+    });
     try {
       this.mark('prepare_start', callbacks);
       await this.warm();
@@ -608,12 +601,19 @@ export class CodexAppServerRunner extends CliRunnerBase {
         this.fail(error instanceof Error ? error : new Error('Codex start failed'));
       }
       const result = await completed;
-      const evidence = await readCodexTurnEvidence({
+      const evidenceRequest = readCodexTurnEvidence({
         providerSessionId: result.sessionId,
         cwd,
         startedAt,
         finishedAt: new Date().toISOString(),
       });
+      // Optional evidence must not turn an already successful provider turn into an error.
+      const evidence = await Promise.race([
+        evidenceRequest,
+        new Promise<CodexTurnEvidence>((resolve) => {
+          skipEvidence = () => resolve({ models: [] });
+        }),
+      ]);
       if (evidence.models.length) {
         result.models = evidence.models;
         result.model = evidence.models.at(-1);

@@ -1301,6 +1301,51 @@ describe('web-chat HTTP API', () => {
     rmSync(childPath, { recursive: true, force: true });
   });
 
+  it('text-only chat checks the current agent on each request and bypasses the runner', async () => {
+    resolver.isBackendSelectable = () => true;
+    const { LLMClient } = await import('../src/local-llm/llm-client.js');
+    const chat = vi
+      .spyOn(LLMClient.prototype, 'chat')
+      .mockResolvedValue({ content: 'summary', finishReason: 'stop' });
+    const send = (path: string, body: unknown, method = 'POST') =>
+      fetch(baseUrl + path, {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    try {
+      const { agent } = await (
+        await send('/api/agents', {
+          name: 'TextOnly',
+          backend: 'local-llm',
+          localLlmMode: 'chat',
+          model: 'gpt-test',
+        })
+      ).json();
+      const { agents } = await (await fetch(baseUrl + '/api/agents')).json();
+      expect(agents.find((a: { id: string }) => a.id === agent.id).textOnlyV1).toBe(true);
+      const { sessionId } = await (await send('/api/sessions', { agentId: agent.id })).json();
+      const body = {
+        agentId: agent.id,
+        appSessionId: sessionId,
+        model: 'gpt-test',
+        message: 'synthetic',
+      };
+      const path = '/api/text-only/chat';
+      expect((await send(path, { ...body, model: 'wrong' })).status).toBe(403);
+      expect(await (await send(path, body)).text()).toContain('summary');
+      expect(chat.mock.calls[0][1]?.toolChoice).toBe('none');
+      expect(chat.mock.calls[0][1]?.tools).toBeUndefined();
+      expect((await send('/api/agents/' + agent.id, { localLlmMode: 'agent' }, 'PATCH')).ok).toBe(
+        true
+      );
+      expect((await send(path, body)).status).toBe(403);
+      expect(chat).toHaveBeenCalledTimes(1);
+    } finally {
+      chat.mockRestore();
+    }
+  });
+
   it('validates OpenRouter effort on create and model-only edits before saving', async () => {
     resolver.isBackendSelectable = () => true;
     const send = (path: string, body: unknown, method = 'POST') =>

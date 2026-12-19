@@ -49,7 +49,11 @@ export async function checkAgentParents(options: {
 }): Promise<void> {
   const now = options.now ?? Date.now();
   const groups = new Map<string, AgentRun[]>();
-  for (const run of options.store.list()) {
+  // Sending another child's alert may have yielded to a completion or follow-up.
+  let yielded = false;
+  for (const snapshot of options.store.list()) {
+    const run = yielded ? options.store.get(snapshot.id) : snapshot;
+    if (!run) continue;
     if (run.parentDeliveryTracked !== true) continue;
     const { parent, platform } = options.destination(run);
     if (!parent || !platform) continue;
@@ -62,6 +66,7 @@ export async function checkAgentParents(options: {
       !run.parentDeliveryFallbackAttempted
     ) {
       options.store.markParentFallbackAttempted(run.id);
+      yielded = true;
       try {
         await options.send(
           platform,
@@ -76,7 +81,15 @@ export async function checkAgentParents(options: {
     const key = JSON.stringify([platform, parent]);
     groups.set(key, [...(groups.get(key) || []), run]);
   }
-  for (const [key, runs] of groups) {
+  for (const [key, snapshots] of groups) {
+    const runs = snapshots.flatMap((snapshot) => {
+      const run = options.store.get(snapshot.id);
+      return run &&
+        run.workRevision === snapshot.workRevision &&
+        (run.status === 'queued' || run.status === 'running')
+        ? [run]
+        : [];
+    });
     if (
       !runs.some(
         (run) =>

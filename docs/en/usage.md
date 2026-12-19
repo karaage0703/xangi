@@ -1291,10 +1291,12 @@ With `SKIP_PERMISSIONS=false`, file tools are limited to the workspace and direc
 
 `glob` and `grep` validate nested symlinks with the same policy and skip invalid links and cycles. Searches are limited to 10,000 entries, depth 64, and 5 seconds; `grep` also limits total input to 32 MiB. Results include `[truncated]` when a budget is reached. The time check is cooperative and cannot interrupt an individual synchronous I/O or regular-expression operation.
 
-`LOCAL_LLM_MODE` presets are also available (individual settings take priority):
+`LOCAL_LLM_MODE` presets are also available (individual settings take priority subject to the restriction below):
 
 - `agent` (default) — tools / skills / xangi_commands ON
-- `chat` — all off (pure chitchat bot)
+- `chat` — All off by default. When `chat` applies to a turn through startup or conversation settings, tools cannot run even with `LOCAL_LLM_TOOLS=true`. This covers structured calls and pseudo-calls in the response text, with or without streaming.
+
+For external inputs such as mail, choose an agent with `textOnlyV1: true` from `GET /api/agents`, create its web session, and send `appSessionId`, `agentId`, `model` and `message` to `POST /api/text-only/chat`. The server rechecks the explicit local model and chat mode, bypasses conversation history, workspace and hooks, and returns a single SSE `done` event. Close the session afterwards.
 
 Workspace context (AGENTS.md, etc.) is always injected regardless of settings.
 

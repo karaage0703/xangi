@@ -56,6 +56,8 @@ LINE_IDLE_RESET_HOURS=4                   # idle threshold in hours (decimal all
 # LINE_RESET_TEXT_PATTERNS=/reset,リセット,最初から,はじめから   # override default patterns
 ```
 
+An explicit reset (`/reset`, `/new`, or `/clear` by default) discards queued messages and turns still fetching attachments. It leaves an already running agent in progress.
+
 LINE userId starts with `U` (33 chars). When a non-allowed user messages the bot, xangi logs `[xangi-line] user Uxxxx... not in allowlist, ignoring`. Copy that ID into `LINE_ALLOWED_USER` and restart.
 
 ## 5. Public endpoint (Tailscale Funnel example)

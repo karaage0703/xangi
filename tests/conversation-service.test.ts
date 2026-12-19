@@ -239,3 +239,26 @@ describe('notification-backed receipt reads', () => {
     expect(service.lookup(input.appSessionId, input.requestId)?.state).toBe('completed');
   });
 });
+
+it('discards a late result after cancel and accepts a fresh turn on the same key', async () => {
+  let finish!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const execute = vi.fn(async () => {
+    await gate;
+    return { text: 'answer' };
+  });
+  const { service, deliver } = setup({ execute });
+  service.submit(input);
+  await Promise.resolve();
+  expect(execute).toHaveBeenCalledOnce();
+  service.cancel(input.appSessionId);
+  finish();
+  await service.idle();
+  expect(deliver).not.toHaveBeenCalled();
+  expect(service.lookup(input.appSessionId, input.requestId)?.state).toBe('cancelled');
+  service.submit({ ...input, requestId: 'request-next' });
+  await service.idle();
+  expect(deliver).toHaveBeenCalledOnce();
+});
