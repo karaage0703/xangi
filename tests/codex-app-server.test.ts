@@ -9,8 +9,10 @@ import { spawn } from 'node:child_process';
 import { stripReplySuggestionMarkup } from '../src/reply-suggestions.js';
 import { StreamSession } from '../src/stream-session.js';
 import { addToolHistory } from '../src/tool-history.js';
+import * as evidence from '../src/codex-model-evidence.js';
 import { CodexRunner } from '../src/codex-cli.js';
 import { CodexAppServerRunner } from '../src/codex-app-server.js';
+import { formatAgentErrorForUser } from '../src/errors.js';
 import { requestUserInput, listUserInputs } from '../src/user-input.js';
 
 class Server extends EventEmitter {
@@ -22,8 +24,10 @@ class Server extends EventEmitter {
   kill = vi.fn();
   autoComplete = true;
   interruptCompletes = true;
+  holdInterrupt = false;
   failInitialize = false;
   holdInitialize = false;
+  holdTurnStart = false;
   thread = 'thread-a';
   turns = 0;
   constructor() {
@@ -46,6 +50,7 @@ class Server extends EventEmitter {
           },
         });
       if (method === 'turn/start') {
+        if (this.holdTurnStart) return;
         const turnId = `turn-${++this.turns}`;
         // Notifications can precede the RPC response.
         this.send({
@@ -58,7 +63,7 @@ class Server extends EventEmitter {
       if (method === 'turn/steer')
         this.send({ id, result: { turnId: request.params.expectedTurnId } });
       if (method === 'turn/interrupt') {
-        this.send({ id, result: {} });
+        if (!this.holdInterrupt) this.send({ id, result: {} });
         if (this.interruptCompletes)
           this.send({
             method: 'turn/completed',
@@ -143,8 +148,9 @@ function runner(timeoutMs = 1000) {
 }
 let server: Server;
 beforeEach(() => {
+  server = new Server();
   vi.mocked(spawn).mockImplementation(() => {
-    server = new Server();
+    if (state.spawns.length) server = new Server();
     state.spawns.push(server);
     return server as never;
   });
@@ -159,7 +165,6 @@ const opts = { channelId: 'line:test', effort: 'medium' as const };
 describe('persistent Codex transport', () => {
   it('reuses process/thread, streams fragmented JSON, isolates foreign events and preserves usage', async () => {
     const r = runner();
-    await r.warm();
     const onText = vi.fn(),
       onTraceEvent = vi.fn();
     const a = await r.runStream('hello', { onText, onTraceEvent }, opts);
@@ -178,7 +183,6 @@ describe('persistent Codex transport', () => {
   });
   it('keeps command details and distinct tool calls visible through the shared renderer', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const session = new StreamSession({
       formatToolLine: (name, input) => {
@@ -229,7 +233,6 @@ describe('persistent Codex transport', () => {
   });
   it('forwards completed file changes and ignores rejected edits', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const onFileChanges = vi.fn();
     const pending = r.runStream('edit', { onFileChanges }, opts);
@@ -272,7 +275,6 @@ describe('persistent Codex transport', () => {
   });
   it('cancels then allows another turn', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const first = r.run('hello', opts);
     const rejected = expect(first).rejects.toThrow('Request cancelled by user');
@@ -284,7 +286,6 @@ describe('persistent Codex transport', () => {
   });
   it('reports a user cancellation when the app server is destroyed immediately afterwards', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     server.interruptCompletes = false;
     const pending = r.run('hello', opts);
@@ -296,7 +297,6 @@ describe('persistent Codex transport', () => {
   });
   it('keeps an unrelated server shutdown distinct from user cancellation', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow('App-server shut down');
@@ -305,11 +305,7 @@ describe('persistent Codex transport', () => {
     await rejected;
   });
   it('reports cancellation while preparing and releases the runner', async () => {
-    vi.mocked(spawn).mockImplementation(() => {
-      server = new Server();
-      server.holdInitialize = true;
-      return server as never;
-    });
+    server.holdInitialize = true;
     const r = runner();
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow('Request cancelled by user');
@@ -319,7 +315,6 @@ describe('persistent Codex transport', () => {
   });
   it('keeps provider failures distinct from user cancellation', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow('Codex turn interrupted or failed');
@@ -335,7 +330,6 @@ describe('persistent Codex transport', () => {
   });
   it('rejects active work on disconnect and starts a new process next time without replay', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const first = r.run('hello', opts);
     const rejected = expect(first).rejects.toThrow();
@@ -346,35 +340,95 @@ describe('persistent Codex transport', () => {
     expect(state.spawns).toHaveLength(2);
     expect(server.requests.filter((x) => x.method === 'turn/start')).toHaveLength(1);
   });
-  it('bounds initialization to 15 seconds', async () => {
+  it('accepts a slow turn/start response within the turn budget', async () => {
     vi.useFakeTimers();
-    vi.mocked(spawn).mockImplementation(() => {
-      server = new Server();
-      server.holdInitialize = true;
-      return server as never;
-    });
-    const r = runner();
-    const pending = r.warm();
-    const rejected = expect(pending).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(15001);
-    await rejected;
+    const r = runner(60_000);
+    server.holdTurnStart = true;
+    const pending = r.run('hello', opts).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(15_001);
+    const id = server.requests.find((x) => x.method === 'turn/start')!.id;
+    server.send({ id, result: { turn: { id: 'slow' } } });
+    server.complete('slow');
+    expect(await pending).toMatchObject({ result: 'hello' });
   });
-  it('interrupts on timeout and force releases after five seconds', async () => {
+  it.each(['initialize', 'turn/start', 'running'])(
+    'releases stalled %s at the extended turn deadline and resumes cleanly',
+    async (stage) => {
+      vi.useFakeTimers();
+      const r = runner();
+      server.holdInitialize = stage === 'initialize';
+      server.holdTurnStart = stage === 'turn/start';
+      server.autoComplete = false;
+      const pending = r.run('hello', opts).catch((error: unknown) => error);
+      expect(r.extendTimeout(opts.channelId, 1000).ok).toBe(true);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(r.hasRunner()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(r.hasRunner()).toBe(false);
+      expect(r['pending'].size).toBe(0);
+      expect(r['turn']).toBeUndefined();
+      const message = formatAgentErrorForUser(await pending, { timeoutMs: 1000 });
+      expect(message).toContain('タイムアウト');
+      expect(message).toContain('2秒');
+      expect(server.requests.some((x) => x.method === 'turn/interrupt')).toBe(false);
+      expect((await r.run('next', { ...opts, sessionId: 'thread-a' })).result).toBe('hello');
+      expect(server.requests.some((x) => x.method === 'thread/resume')).toBe(true);
+    }
+  );
+  it('skips slow optional evidence at the deadline after successful completion', async () => {
     vi.useFakeTimers();
-    const r = runner(100);
-    await r.warm();
+    const read = vi
+      .spyOn(evidence, 'readCodexTurnEvidence')
+      .mockReturnValueOnce(new Promise(() => {}));
+    const r = runner();
+    const onComplete = vi.fn();
+    const pending = expect(r.runStream('hello', { onComplete }, opts)).resolves.toMatchObject({
+      result: 'hello',
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(read).toHaveBeenCalledOnce();
+    await pending;
+    expect(onComplete).toHaveBeenCalledOnce();
+    expect(r.hasRunner()).toBe(true);
+  });
+  it('limits manual interrupt to five seconds without reporting the turn budget', async () => {
+    vi.useFakeTimers();
+    const timeoutMs = 3_600_000;
+    const r = runner(timeoutMs);
     server.autoComplete = false;
     server.interruptCompletes = false;
-    const pending = r.run('hello', opts);
-    const rejected = expect(pending).rejects.toThrow();
-    await vi.advanceTimersByTimeAsync(5200);
-    await rejected;
-    expect(server.requests.some((x) => x.method === 'turn/interrupt')).toBe(true);
+    const pending = r.run('hello', opts).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(0);
+    r.cancel();
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(r.hasRunner()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
     expect(r.hasRunner()).toBe(false);
+    const message = formatAgentErrorForUser(await pending, { timeoutMs });
+    expect(message).toContain('停止');
+    expect(message).not.toContain('3600秒');
+  });
+  it('discards an unanswered interrupt on completion and ignores its late error', async () => {
+    vi.useFakeTimers();
+    const r = runner();
+    server.autoComplete = false;
+    server.holdInterrupt = true;
+    const first = expect(r.run('hello', opts)).rejects.toThrow('Request cancelled by user');
+    await vi.advanceTimersByTimeAsync(0);
+    r.cancel();
+    await first;
+    expect(r['pending'].size).toBe(0);
+    const id = server.requests.find((x) => x.method === 'turn/interrupt')!.id;
+    const next = r.run('next', { ...opts, sessionId: 'thread-a' });
+    await vi.advanceTimersByTimeAsync(0);
+    server.send({ id, error: { code: -1 } });
+    await vi.advanceTimersByTimeAsync(0);
+    server.complete();
+    expect((await next).result).toBe('hello');
+    expect(state.spawns).toHaveLength(1);
   });
   it('rejects concurrent requests rather than mixing conversations', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow();
@@ -384,7 +438,6 @@ describe('persistent Codex transport', () => {
   });
   it('rejects a broken stdout immediately and never replays an uncertain turn', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow();
@@ -395,7 +448,6 @@ describe('persistent Codex transport', () => {
   });
   it('fails closed on a server approval request and releases the turn', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const pending = r.run('hello', opts);
     const rejected = expect(pending).rejects.toThrow();
@@ -413,7 +465,6 @@ describe('persistent Codex transport', () => {
 describe('provider retry status', () => {
   it('delivers bounded stderr warnings only to the matching active turn and clears on recovery', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const onStatus = vi.fn();
     const pending = r.runStream('hello', { onStatus }, opts);
@@ -438,7 +489,6 @@ describe('provider retry status', () => {
   });
   it('handles protocol retry and exposes terminal 429 without raw provider text', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const onStatus = vi.fn();
     const pending = r.runStream('hello', { onStatus }, opts);
@@ -464,7 +514,6 @@ describe('provider retry status', () => {
 describe('Codex user questions', () => {
   it('returns answers to the same pending request and resumes the turn', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const onUserInput = vi.fn(async () => ({ answers: { choice: ['B'] } }));
     const result = r.runStream('ask', { onUserInput }, opts);
@@ -488,7 +537,6 @@ describe('Codex user questions', () => {
   });
   it('rejects foreign turn questions without presenting them', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const onUserInput = vi.fn();
     const result = r.runStream('ask', { onUserInput }, opts);
@@ -505,7 +553,6 @@ describe('Codex user questions', () => {
   });
   it('aborts the question when the backend resolves it before the user', async () => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     let signal: AbortSignal | undefined;
     const result = r.runStream(
@@ -545,7 +592,6 @@ it.each([undefined, '今は回答できません。\n調査結果だけ報告し
   'returns a synchronous timeout notice with message=%s',
   async (message) => {
     const r = runner();
-    await r.warm();
     server.autoComplete = false;
     const result = r.runStream(
       'ask',
@@ -602,7 +648,6 @@ describe('Codex async question delivery', () => {
     'delivers async questions and answers after completion=%s',
     async (completeFirst) => {
       const r = runner();
-      await r.warm();
       server.autoComplete = false;
       let answer!: (value: { answers: Record<string, string[]> }) => void;
       let signal!: AbortSignal;
@@ -687,7 +732,6 @@ describe('Codex async question delivery', () => {
     'handles a completed provider turn with timeout action=%s',
     async (action) => {
       const r = runner(10000);
-      await r.warm();
       server.autoComplete = false;
       const result = r.runStream(
         'ask',
@@ -735,7 +779,6 @@ describe('Codex async question delivery', () => {
     'continues with providerCompleted=$completed and message=$message',
     async ({ completed, message }) => {
       const r = runner();
-      await r.warm();
       server.autoComplete = false;
       let unavailable!: (v: { unavailable: true; message?: string }) => void;
       const result = r.runStream(
@@ -776,7 +819,6 @@ describe('Codex async question delivery', () => {
     'cancels an async question with providerCompleted=%s',
     async (completed) => {
       const r = runner();
-      await r.warm();
       server.autoComplete = false;
       let answer!: (v: { cancelled: true }) => void;
       const result = r.runStream(

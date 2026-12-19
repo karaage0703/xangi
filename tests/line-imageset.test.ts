@@ -129,6 +129,55 @@ afterEach(() => {
 });
 
 describe('LINE の同時送信画像の束ね', () => {
+  it('揃った画像がキュー待ちの間にresetされたら保存ファイルも捨てる', async () => {
+    const h = createHarness();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const first = h.ctx.queue.enqueue(`line:${USER}`, () => gate);
+    const queued = vi.spyOn(h.ctx.queue, 'enqueue');
+    const image = handleLineEvent(imageEvent('old', { id: SET, index: 1, total: 1 }), h.ctx);
+    await tick();
+    expect(queued).toHaveBeenCalledTimes(1);
+    await handleLineEvent(textEvent('/reset', 'reset'), h.ctx);
+    release();
+    await Promise.all([first, image]);
+    expect(h.runStream).not.toHaveBeenCalled();
+    expect(downloads).toHaveLength(1);
+    expect(existsSync(downloads[0])).toBe(false);
+  });
+
+  it.each(['単独画像', '合流画像'])(
+    '%sの取得待ちにresetされたら旧ターンを起動しない',
+    async (kind) => {
+      const h = createHarness({ slowResponseThresholdMs: 30 });
+      vi.useFakeTimers();
+      try {
+        downloadDelayMs = 60;
+        const set = kind === '合流画像' ? { id: SET, index: 1, total: 2 } : undefined;
+        const image = handleLineEvent(imageEvent('old', set), h.ctx);
+        const turn = set ? handleLineEvent(textEvent('前の質問', 'question'), h.ctx) : image;
+        await vi.advanceTimersByTimeAsync(1);
+        await handleLineEvent(textEvent('/reset', 'reset'), h.ctx);
+        await vi.advanceTimersByTimeAsync(100);
+        await Promise.all([image, turn]);
+
+        expect(h.runStream).not.toHaveBeenCalled();
+        expect(h.replies.map((reply) => reply.token)).toEqual(['rt_reset']);
+        expect(h.pushes).toEqual([]);
+        expect(downloads).toHaveLength(1);
+        expect(existsSync(downloads[0])).toBe(false);
+
+        await handleLineEvent(textEvent('新しい質問', 'next'), h.ctx);
+        expect(h.runStream).toHaveBeenCalledTimes(1);
+        expect(h.runStream.mock.calls[0][0]).toBe('新しい質問');
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  );
+
   it('同時送信の3枚は1ターンにまとまる', async () => {
     const h = createHarness();
     for (const i of [1, 2, 3]) {
@@ -139,6 +188,7 @@ describe('LINE の同時送信画像の束ね', () => {
     expect(h.runStream).toHaveBeenCalledTimes(1);
     const prompt = h.runStream.mock.calls[0][0] as string;
     expect(prompt.match(/line_m[123]\./g)).toHaveLength(3);
+    expect(downloads.every((path) => existsSync(path))).toBe(true);
   });
 
   it('添付はindex順に並ぶ', async () => {

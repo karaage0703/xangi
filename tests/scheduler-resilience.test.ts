@@ -157,3 +157,34 @@ describe('Scheduler transient リトライ', () => {
     expect(runner).toHaveBeenCalledTimes(1);
   });
 });
+
+it('stops armed timers on disable and arms new timers after re-enable', async () => {
+  vi.useFakeTimers();
+  const scheduler = makeScheduler();
+  const runner = vi.fn(async () => 'ok');
+  scheduler.registerAgentRunner('discord', runner);
+  const add = () =>
+    scheduler.add({
+      type: 'once',
+      platform: 'discord',
+      channelId: 'ch1',
+      message: 'once',
+      runAt: new Date(Date.now() + 1000).toISOString(),
+    });
+  try {
+    const first = add();
+    scheduler.startAll({ enabled: false });
+    await vi.advanceTimersByTimeAsync(1100);
+    expect.soft(runner).not.toHaveBeenCalled();
+    expect.soft(scheduler.get(first.id)).toBeDefined();
+    scheduler.remove(first.id);
+    runner.mockClear();
+    scheduler.startAll({ enabled: true });
+    add();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(runner).toHaveBeenCalledTimes(1);
+  } finally {
+    scheduler.stopAll();
+    vi.useRealTimers();
+  }
+});

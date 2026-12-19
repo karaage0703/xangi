@@ -283,12 +283,18 @@ function clearNoticeTimer(timer: NoticeTimer): void {
 }
 
 /** 前のタイマーを解除して張り直す。replyToken も最新のものへ入れ替える */
-function armNoticeTimer(ctx: HandlerContext, timer: NoticeTimer, replyToken: string): void {
+function armNoticeTimer(
+  ctx: HandlerContext,
+  timer: NoticeTimer,
+  replyToken: string,
+  isCurrent: () => boolean
+): void {
   clearNoticeTimer(timer);
   timer.replyToken = replyToken;
   if (!ctx.slowResponseEnabled) return;
   timer.handle = setTimeout(() => {
     timer.handle = null;
+    if (!isCurrent()) return;
     timer.fired = true;
     const text = timer.phase === 'waiting' ? IMAGE_SET_WAIT_NOTICE_TEXT : SLOW_RESPONSE_NOTICE_TEXT;
     ctx.client
@@ -1128,7 +1134,9 @@ export async function handleLineEvent(event: webhook.Event, ctx: HandlerContext)
     phase: 'running',
   };
   // イベントが届くたびに張り替える。届き続けているあいだは発火しない。
-  armNoticeTimer(ctx, notice, replyToken);
+  const generation = ctx.queue.getGeneration(contextKey);
+  const isCurrent = () => ctx.queue.getGeneration(contextKey) === generation;
+  armNoticeTimer(ctx, notice, replyToken, isCurrent);
 
   // 同時送信された画像は控えへ積み、揃うまでターンを起動しない。
   // **取得は届いた時点で始める。** 揃ってからまとめて取ると、最後の 1 枚が
@@ -1154,14 +1162,22 @@ export async function handleLineEvent(event: webhook.Event, ctx: HandlerContext)
   }
 
   // キューに積む。ここから先が Runner を起動する経路。
-  // 世代を控えておき、待っている間に /reset が入ったターンは実行しない。
-  const queuedGeneration = ctx.queue.getGeneration(contextKey);
   // 待たされるターンだけ、開始時に表示を出し直す。待たないターンで二重に出さない。
   const willWait = ctx.queue.isBusy(contextKey);
 
   await ctx.queue.enqueue(contextKey, async () => {
-    if (ctx.queue.getGeneration(contextKey) !== queuedGeneration) {
+    const attachmentPaths: string[] = [];
+    const discard = () => {
       clearNoticeTimer(notice);
+      attachmentPaths.forEach(removeBufferedFile);
+    };
+    if (bundled) {
+      for (const image of bundled) {
+        if (image.path) attachmentPaths.push(image.path);
+      }
+    }
+    if (!isCurrent()) {
+      discard();
       console.log(
         `[xangi-line] skip queued turn for user ${userId.slice(0, 8)}… (session was reset)`
       );
@@ -1195,13 +1211,7 @@ export async function handleLineEvent(event: webhook.Event, ctx: HandlerContext)
 
     const appSessionId = ensureSession(contextKey, { platform: 'line' });
 
-    const attachmentPaths: string[] = [];
-
     if (bundled) {
-      // 同時送信がそろった。index 順に並んだ添付をまとめて 1 ターンで渡す。
-      for (const image of bundled) {
-        if (image.path) attachmentPaths.push(image.path);
-      }
       text = attachmentOnlyPrompt(`${bundled.length}枚の画像`);
       if (attachmentPaths.length < bundled.length) {
         text = `${text}\n- ${bundled.length}枚のうち${attachmentPaths.length}枚しか取得できていない`;
@@ -1214,6 +1224,10 @@ export async function handleLineEvent(event: webhook.Event, ctx: HandlerContext)
       for (const image of carried) {
         if (image.path) attachmentPaths.push(image.path);
       }
+      if (!isCurrent()) {
+        discard();
+        return;
+      }
       const carriedCount = attachmentPaths.length;
       if (carriedCount > 0) {
         text = `${text}\n\n（先に画像が${carriedCount}枚届いている）`;
@@ -1223,6 +1237,11 @@ export async function handleLineEvent(event: webhook.Event, ctx: HandlerContext)
       // 45 秒の通知は replyToken が生きているうちに届く。
       if (pendingMedia && messageId) {
         const saved = await fetchLineMedia(message, messageId, ctx);
+        if (!isCurrent()) {
+          discard();
+          removeBufferedFile(saved);
+          return;
+        }
         if (saved) {
           attachmentPaths.push(saved);
           // **合流の注記より後に組み立てる。** 上書きになるので、控えの分はここで足し直す。

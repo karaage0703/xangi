@@ -851,6 +851,13 @@ interface ModeFlags {
   xangiCommands: boolean;
 }
 
+// The final stream has no tool schemas even for agent turns. Check the turn permission
+// at dispatch for both structured calls and pseudo-call rescue.
+function executeTurnTool(toolsEnabled: boolean, ...args: Parameters<typeof executeTool>) {
+  if (!toolsEnabled) throw new Error('Tool execution is disabled for this turn');
+  return executeTool(...args);
+}
+
 /** モード別 defaults（agent/chat） */
 const MODE_DEFAULTS: Record<LocalLlmMode, ModeFlags> = {
   agent: { tools: true, skills: true, xangiCommands: true },
@@ -1053,8 +1060,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     this.startupMode =
       modeEnv === 'agent' || modeEnv === 'chat' ? (modeEnv as LocalLlmMode) : 'agent';
 
-    this.enableTools =
-      env.LOCAL_LLM_TOOLS !== undefined ? env.LOCAL_LLM_TOOLS !== 'false' : defaults.tools;
+    this.enableTools = this.startupMode !== 'chat' && env.LOCAL_LLM_TOOLS !== 'false';
     this.enableSkills =
       env.LOCAL_LLM_SKILLS !== undefined ? env.LOCAL_LLM_SKILLS !== 'false' : defaults.skills;
     this.enableXangiCommands =
@@ -1402,6 +1408,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
         session,
         systemPrompt,
         llmTools,
+        callFlags.tools,
         channelId,
         sessionId,
         abortController,
@@ -1425,6 +1432,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
               session,
               systemPrompt,
               llmTools,
+              callFlags.tools,
               channelId,
               sessionId,
               abortController,
@@ -1483,6 +1491,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
             session,
             systemPrompt,
             llmTools,
+            callFlags.tools,
             channelId,
             sessionId,
             retryAbortController,
@@ -1559,6 +1568,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
         systemPrompt,
         finalSystemPrompt,
         llmTools,
+        callFlags.tools,
         channelId,
         sessionId,
         abortController,
@@ -1586,6 +1596,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
               systemPrompt,
               finalSystemPrompt,
               llmTools,
+              callFlags.tools,
               channelId,
               sessionId,
               abortController,
@@ -1649,6 +1660,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
             systemPrompt,
             finalSystemPrompt,
             llmTools,
+            callFlags.tools,
             channelId,
             sessionId,
             retryAbortController,
@@ -1790,6 +1802,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
   private async executeToolCalls(
     session: Session,
     toolCalls: LLMToolCall[],
+    toolsEnabled: boolean,
     channelId: string,
     logId: string,
     round: number,
@@ -1866,7 +1879,12 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
           });
           result = { success: true, output: cached };
         } else {
-          result = await executeTool(toolCall.name, toolCall.arguments, toolContext);
+          result = await executeTurnTool(
+            toolsEnabled,
+            toolCall.name,
+            toolCall.arguments,
+            toolContext
+          );
           if (result.success) resetToolLoopHistoryAfterMutation(session, toolCall.name);
           if (result.success && isIdempotentToolCall(toolCall.name, toolCall.arguments)) {
             cacheIdempotentResult(session, signature, result.output);
@@ -1964,6 +1982,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     session: Session,
     systemPrompt: string,
     llmTools: ReturnType<typeof toLLMTools>,
+    toolsEnabled: boolean,
     channelId: string,
     sessionId: string,
     abortController: AbortController,
@@ -1973,7 +1992,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     abortController.signal.throwIfAborted();
     const logId = appSessionId || channelId;
     // ツール無効: 1回のLLM呼び出しで完了
-    if (llmTools.length === 0) {
+    if (!toolsEnabled || llmTools.length === 0) {
       let response;
       try {
         response = await this.llm.chat(session.messages, {
@@ -2062,6 +2081,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
       await this.executeToolCalls(
         session,
         response.toolCalls,
+        toolsEnabled,
         channelId,
         logId,
         toolRounds,
@@ -2201,6 +2221,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     systemPrompt: string,
     finalSystemPrompt: string,
     llmTools: ReturnType<typeof toLLMTools>,
+    toolsEnabled: boolean,
     channelId: string,
     sessionId: string,
     abortController: AbortController,
@@ -2219,7 +2240,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     let terminalResponseContent: string | undefined;
 
     // ツール有効時のみツールループ実行
-    if (llmTools.length > 0) {
+    if (toolsEnabled && llmTools.length > 0) {
       // ツールループ: non-streaming の chat() でツール呼び出しを処理
       let toolRounds = 0;
       let stepLimitReached = false;
@@ -2271,6 +2292,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
         await this.executeToolCalls(
           session,
           response.toolCalls,
+          toolsEnabled,
           channelId,
           logId,
           toolRounds,
@@ -2406,6 +2428,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     let driftRetryCount = 0;
 
     while (
+      toolsEnabled &&
       (containsPseudoToolCall(fullText) || (lastStreamDroppedDrift && !fullText.trim())) &&
       driftRetryCount < MAX_DRIFT_RESCUE_RETRIES
     ) {
@@ -2533,7 +2556,12 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
             );
             const rescueStart = Date.now();
             (session.lastTurnToolNames ??= []).push(parsed.name);
-            const result = await executeTool(parsed.name, parsed.args, rescueToolContext);
+            const result = await executeTurnTool(
+              toolsEnabled,
+              parsed.name,
+              parsed.args,
+              rescueToolContext
+            );
             if (result.success) resetToolLoopHistoryAfterMutation(session, parsed.name);
             const rescueDuration = Date.now() - rescueStart;
             const rawOutput = result.success
@@ -2626,7 +2654,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     if (containsPseudoToolCall(fullText)) {
       const cleaned = stripToolCallArtifacts(fullText, { trim: true });
       console.warn(
-        `[local-llm] Drift persisted after ${MAX_DRIFT_RESCUE_RETRIES} rescue retries. Raw head: ${fullText.slice(0, 200)}, cleaned: "${cleaned.slice(0, 100)}"`
+        `[local-llm] Drift persisted after ${driftRetryCount} rescue retries. Raw head: ${fullText.slice(0, 200)}, cleaned: "${cleaned.slice(0, 100)}"`
       );
       fullText = cleaned || FRIENDLY_FALLBACK_MESSAGE;
     } else {

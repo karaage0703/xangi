@@ -199,6 +199,10 @@ export class LLMClient {
   private readonly dispatcher: Agent;
   private static readonly MAX_IMMEDIATE_TRANSPORT_RETRY_MS = 30_000;
 
+  async close(): Promise<void> {
+    await this.dispatcher.close();
+  }
+
   constructor(
     private readonly baseUrl: string,
     private readonly model: string,

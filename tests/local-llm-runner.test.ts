@@ -16,7 +16,12 @@ import {
   readSessionMessages,
   type TranscriptEntry,
 } from '../src/transcript-logger.js';
-import { FRIENDLY_FALLBACK_MESSAGE } from '../src/local-llm/pseudo-toolcall.js';
+import * as tools from '../src/local-llm/tools.js';
+import { LLMClient } from '../src/local-llm/llm-client.js';
+import {
+  FRIENDLY_FALLBACK_MESSAGE,
+  StreamingDriftBuffer,
+} from '../src/local-llm/pseudo-toolcall.js';
 
 describe('isSessionRelatedError', () => {
   it('should return true for "context length exceeded"', () => {
@@ -121,6 +126,7 @@ describe('LocalLlmRunner mode', () => {
   const savedEnv: Record<string, string | undefined> = {};
   const envKeys = [
     'LOCAL_LLM_MODE',
+    'LOCAL_LLM_TOOLS',
     'LOCAL_LLM_BASE_URL',
     'LOCAL_LLM_MODEL',
     'LOCAL_LLM_NUM_CTX',
@@ -173,11 +179,11 @@ describe('LocalLlmRunner mode', () => {
     expect(runner.enableXangiCommands).toBe(false);
   });
 
-  it('should allow individual overrides over mode defaults', () => {
+  it('should keep tools disabled in chat despite an explicit tools override', () => {
     process.env.LOCAL_LLM_MODE = 'chat';
     process.env.LOCAL_LLM_TOOLS = 'true';
     const runner = new LocalLlmRunner({ workdir: '/tmp', model: 'test' });
-    expect(runner.enableTools).toBe(true);
+    expect(runner.enableTools).toBe(false);
     expect(runner.enableSkills).toBe(false);
   });
 
@@ -1962,5 +1968,76 @@ describe('streaming drift-dropped-to-empty recovery (executeStreamLoop / runStre
 
     expect(finalSystemPrompt).not.toContain('## Tool usage rules');
     expect(finalSystemPrompt).toContain('Do not generate tool calls');
+  });
+});
+
+describe('turn tool permissions', () => {
+  let workdir: string;
+  beforeEach(() => {
+    workdir = mkdtempSync(join(tmpdir(), 'xangi-turn-tools-'));
+    vi.stubEnv('LOCAL_LLM_MODE', 'agent');
+    vi.stubEnv('LOCAL_LLM_TOOLS', 'true');
+    vi.stubEnv('LOCAL_LLM_SKILLS', 'false');
+    vi.stubEnv('LOCAL_LLM_XANGI_COMMANDS', 'false');
+    vi.stubEnv('XANGI_HOOKS_ENABLED', 'false');
+    vi.spyOn(tools, 'executeTool').mockResolvedValue({ success: true, output: 'dummy' });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    rmSync(workdir, { recursive: true, force: true });
+  });
+
+  it.each([false, true])('checks structured calls on each turn (stream=%s)', async (stream) => {
+    const call = { id: 'dummy', name: 'read', arguments: { path: 'dummy' } };
+    const chat = vi
+      .spyOn(LLMClient.prototype, 'chat')
+      .mockResolvedValue({ content: 'done', finishReason: 'stop' });
+    vi.spyOn(LLMClient.prototype, 'chatStream').mockImplementation(async function* () {
+      yield 'done';
+    });
+    const runner = new LocalLlmRunner({ workdir, model: 'test' });
+    for (const localLlmMode of ['agent', 'chat'] as const) {
+      vi.mocked(tools.executeTool).mockClear();
+      chat.mockResolvedValueOnce({
+        content: 'done',
+        finishReason: 'tool_calls',
+        toolCalls: [call],
+      });
+      const options = { localLlmMode, channelId: 'same-channel' };
+      const result = stream
+        ? await runner.runStream('test', {}, options)
+        : await runner.run('test', options);
+      expect(result.result).toBe('done');
+      expect(tools.executeTool).toHaveBeenCalledTimes(localLlmMode === 'chat' ? 0 : 1);
+    }
+  });
+
+  it('never dispatches split stream fragments in chat with the real presentation filter', async () => {
+    vi.spyOn(LLMClient.prototype, 'chatStream').mockImplementation(async function* () {
+      yield* 'call:read{path:dummy}';
+    });
+    const runner = new LocalLlmRunner({ workdir, model: 'test' });
+    const result = await runner.runStream('test', {}, { localLlmMode: 'chat' });
+    expect(result.failed).not.toBe(true);
+    expect(tools.executeTool).not.toHaveBeenCalled();
+  });
+
+  it.each(['chat', 'agent'] as const)('checks pseudo-call rescue in %s', async (localLlmMode) => {
+    // Let a complete pseudo-call reach rescue even when the presentation filter would drop it.
+    vi.spyOn(StreamingDriftBuffer.prototype, 'feed').mockImplementation((chunk) => ({
+      release: chunk,
+      dropped: false,
+    }));
+    vi.spyOn(LLMClient.prototype, 'chat').mockResolvedValue({ content: '', finishReason: 'stop' });
+    let streams = 0;
+    vi.spyOn(LLMClient.prototype, 'chatStream').mockImplementation(async function* () {
+      yield streams++ === 0 ? 'call:read{path:dummy}' : 'done';
+    });
+    const runner = new LocalLlmRunner({ workdir, model: 'test' });
+    const result = await runner.runStream('test', {}, { localLlmMode });
+    expect(result.failed).not.toBe(true);
+    expect(tools.executeTool).toHaveBeenCalledTimes(localLlmMode === 'chat' ? 0 : 1);
   });
 });

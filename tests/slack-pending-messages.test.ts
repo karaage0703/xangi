@@ -253,3 +253,18 @@ describe('Slack pending messages', () => {
     }
   });
 });
+
+it('cancels a queued post while its send acknowledgement is unresolved', async () => {
+  const { pending, offer } = setup();
+  const post = await offer();
+  const gate = deferred();
+  const click = post.click();
+  click.ack.mockReturnValue(gate.promise);
+  const send = pending.handle(click);
+  await pending.handle(post.click(SLACK_PENDING_CANCEL));
+  gate.resolve();
+  await send;
+  await flush();
+  expect(post.run).not.toHaveBeenCalled();
+  expect(pending.isBusy('channel:thread')).toBe(false);
+});

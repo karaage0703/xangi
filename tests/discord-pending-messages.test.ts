@@ -213,3 +213,13 @@ describe('Discord pending messages', () => {
     log.mockRestore();
   });
 });
+
+it('clears cancelled buttons even if the cancel acknowledgement fails', async () => {
+  const { offer, handle } = setup();
+  const post = await offer();
+  const cancel = post.click('cancel');
+  cancel.deferUpdate.mockRejectedValueOnce(new Error('ack failed'));
+  await expect(handle(cancel)).rejects.toThrow('ack failed');
+  expect(post.reply.edit).toHaveBeenCalledWith(expect.objectContaining({ components: [] }));
+  expect(post.run).not.toHaveBeenCalled();
+});

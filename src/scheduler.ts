@@ -375,8 +375,9 @@ export class Scheduler {
     const schedulerEnabled = options?.enabled ?? true;
     const startupEnabled = options?.startupEnabled ?? true;
 
-    if (!schedulerEnabled) {
-      this.disabled = true;
+    this.disabled = !schedulerEnabled;
+    if (this.disabled) {
+      this.stopAll();
       this.log('[scheduler] Scheduler is disabled (SCHEDULER_ENABLED=false), skipping all jobs');
       this.startWatching();
       return;

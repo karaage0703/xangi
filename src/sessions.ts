@@ -7,7 +7,7 @@ import {
   forgetSecretContext,
 } from './secret.js';
 import { forgetSecretTranscript, openSecretTranscript } from './transcript-logger.js';
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
+import { readFileSync, writeFileSync, renameSync, rmSync, mkdirSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { randomUUID } from 'crypto';
 import { sanitizeSessionTitle, truncateSessionTitle } from './session-title.js';
@@ -307,7 +307,15 @@ function saveSessionsToFile(): void {
         Object.entries(data.activeByContext).filter(([, id]) => !isSecretSession(id))
       ),
     };
-    writeFileSync(path, JSON.stringify(persistent) + '\n', 'utf-8');
+    // Keep the previous snapshot readable if writing the replacement fails.
+    const temporary = path + '.' + randomUUID() + '.tmp';
+    try {
+      writeFileSync(temporary, JSON.stringify(persistent) + '\n', { mode: 0o600 });
+      renameSync(temporary, path);
+    } catch (error) {
+      rmSync(temporary, { force: true });
+      throw error;
+    }
   } catch (err) {
     console.error('[xangi] Failed to save sessions:', err);
   }
@@ -925,15 +933,14 @@ export function archiveSession(appSessionId: string): void {
  * 既存セッションを指定contextKeyのアクティブにする（resume用）
  */
 export function activateSession(contextKey: string, appSessionId: string): void {
-  data.activeByContext[contextKey] = appSessionId;
   const entry = data.sessions[appSessionId];
-  if (entry) {
-    entry.archived = false;
-    entry.lifecycle = 'open';
-    delete entry.closedAt;
-    delete entry.closeReason;
-    entry.updatedAt = new Date().toISOString();
-  }
+  if (!entry) return;
+  data.activeByContext[contextKey] = appSessionId;
+  entry.archived = false;
+  entry.lifecycle = 'open';
+  delete entry.closedAt;
+  delete entry.closeReason;
+  entry.updatedAt = new Date().toISOString();
   saveSessionsToFile();
 }
 
