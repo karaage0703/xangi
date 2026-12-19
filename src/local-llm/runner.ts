@@ -884,7 +884,7 @@ export function isSessionRelatedError(err: unknown): boolean {
 /**
  * transcript-logger の jsonl からセッション履歴を LLMMessage[] に変換して復元する。
  *
- * プロセス再起動などで session.messages がメモリ上から失われたあと、xangi-borot が
+ * プロセス再起動などで session.messages がメモリ上から失われたあと、xangi が
  * Discord/Slack の同じチャンネル（= 同じ appSessionId）で再起動した直後の最初の
  * リクエストで「過去の会話履歴を覚えていない」と振る舞ってしまうのを防ぐ。
  *
