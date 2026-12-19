@@ -537,6 +537,33 @@ describe('discoverBackendModels', () => {
 });
 
 describe('backend model formatting', () => {
+  it('distinguishes Agy model variants from independently selectable efforts', () => {
+    const models = parseAntigravityModels(
+      JSON.stringify({
+        command: {
+          name: 'models',
+          data: {
+            models: [
+              { id: 'gemini-4-neon-xhigh', label: 'Gemini 4 Neon (XHigh)' },
+              { id: 'gemini-4-hydrogen-xhigh', label: 'Gemini 4 Hydrogen (XHigh)' },
+              { id: 'gemini-4-carbon-high', label: 'Gemini 4 Carbon (High)' },
+            ],
+          },
+        },
+      })
+    );
+    const output = formatBackendModels({
+      backend: 'antigravity',
+      source: 'agy',
+      status: 'available',
+      models,
+    });
+    expect(output).toContain('Gemini 4 Neon (XHigh) [モデルIDで指定]');
+    expect(output).toContain('Gemini 4 Hydrogen (XHigh) [モデルIDで指定]');
+    expect(output).not.toContain('[effort: xhigh]');
+    expect(output).toContain('Gemini 4 Carbon (High) [effort: high]');
+  });
+
   it('formats every model returned by provider discovery', () => {
     const output = formatBackendModels({
       backend: 'codex',
