@@ -372,7 +372,7 @@ it('shares a Team limit across channels, while different Teams have independent 
   expect((await runTeamTurn(f.runner, team, 'again', {}, { channelId: 'one' })).failed).toBe(false);
 });
 
-it('migrates saved group, channel, session and run metadata without changing user text', async () => {
+it('rejects old catalogs but restores channel, session and run metadata without changing user text', async () => {
   const f = await setup();
   const snapshot = f.catalog.teamAgent(f.team.id)!;
   const sessionId = createWebSession({
@@ -381,10 +381,14 @@ it('migrates saved group, channel, session and run metadata without changing use
   });
   const catalogPath = join(root, 'project-catalog.json');
   const oldCatalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
+  const current = JSON.stringify(oldCatalog);
   oldCatalog.parties = oldCatalog.teams;
   delete oldCatalog.teams;
   oldCatalog.parties[0].prompt = 'party: is literal user text';
   writeFileSync(catalogPath, JSON.stringify(oldCatalog));
+  expect(() => new ProjectCatalog(root)).toThrow('旧形式');
+  expect(readFileSync(catalogPath, 'utf8')).toBe(JSON.stringify(oldCatalog));
+  writeFileSync(catalogPath, current);
   writeFileSync(
     join(root, 'channel-agents.json'),
     JSON.stringify({
@@ -420,7 +424,7 @@ it('migrates saved group, channel, session and run metadata without changing use
   const catalog = new ProjectCatalog(root);
   registerAgentSelection(root, { catalog, registry: f.registry, runner: f.runner });
   initSessions(root);
-  expect(catalog.teams()[0].prompt).toBe('party: is literal user text');
+  expect(catalog.teams()[0].id).toBe(f.team.id);
   expect(channelAgent('discord', 'existing-channel')).toBeUndefined();
   expect(getSessionEntry(sessionId)?.selectedAgentConfig?.team?.id).toBe(f.team.id);
   expect(getSessionEntry(sessionId)?.selectedAgentId).toBe(`team:${f.team.id}`);
@@ -541,7 +545,7 @@ it('starts caller Team members concurrently with no extra leader and preserves s
   expect(f.runs.list().every((r) => r.workPresentation?.teamName === '並列メンバー')).toBe(true);
 });
 
-it('migrates a legacy default leader to the caller without retaining a duplicate leader', async () => {
+it('leaves a retired hierarchy untouched', async () => {
   const f = await setup();
   const path = join(root, 'project-catalog.json');
   const raw = JSON.parse(readFileSync(path, 'utf8'));
@@ -556,9 +560,8 @@ it('migrates a legacy default leader to the caller without retaining a duplicate
     },
   ];
   writeFileSync(path, JSON.stringify(raw));
-  const updated = new ProjectCatalog(root).team(f.team.id)!;
-  expect(updated.leadership).toBe('caller');
-  expect(updated.members).toEqual([{ ...f.members[0] }]);
+  expect(() => new ProjectCatalog(root)).toThrow('旧形式');
+  expect(readFileSync(path, 'utf8')).toBe(JSON.stringify(raw));
 });
 
 function dispatched(team: TeamSnapshot): TeamSnapshot {

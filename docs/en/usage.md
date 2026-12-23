@@ -406,7 +406,7 @@ During installation, `[1/6]` through `[6/6]` identify manifest download and veri
 
 `xangi` is a thin terminal client for humans to connect to xangi Web sessions. It consumes the existing Even Terminal compatible API (`/api/sessions`, `/api/prompt`, `/api/messages`, `/api/status`) and does not spawn Claude Code, Codex CLI, or other backends directly. The actual backend / model is resolved by the xangi server or the `XANGI_EVEN_TERMINAL_BACKEND` settings.
 
-`xangi` is the canonical CLI for session, service, and agent-facing tool operations. Agents and integration scripts use `xangi tool <operation>`. The legacy `xangi-cmd <operation>` command remains a compatibility shim backed by the same dispatcher, but new documentation and scripts should use `xangi tool`.
+`xangi` is the canonical CLI for session, service, and agent-facing tool operations. Agents and integration scripts use `xangi tool <operation>`.
 
 ```bash
 # Put the development xangi command on PATH
@@ -741,7 +741,7 @@ Discord, Web, and Slack generate commands, arguments, and help from a shared cat
 | `/autoreply <status\|on\|off\|default>` | Discord/Slack mention-free replies, when enabled |
 | `/threadmode <status\|on\|off\|default>` | Discord/Slack thread replies, when enabled |
 
-Standalone notification, reply-suggestion, bot-response, and Local LLM mode/effort commands are consolidated under `/settings`. Examples: Discord `/settings item:notify value:mention`, Web `/settings llmmode chat`. Items are `notify`, `replysuggestions`, `respondtobots`, `llmmode`, and `llmeffort`; omit the value for status or use `default` to reset. Notifications apply to the selected Discord channel, reply suggestions apply globally, bot responses apply to Discord globally, and Local LLM options apply to the current conversation/channel. The settings screen also allows channel-specific changes. Team browsing/editing lives in Web settings; `/team` is no longer registered.
+Manage notifications, reply suggestions, bot responses and Local LLM mode and effort with `/settings`. Examples: Discord `/settings item:notify value:mention`, Web `/settings llmmode chat`. Items are `notify`, `replysuggestions`, `respondtobots`, `llmmode`, and `llmeffort`; omit the value for status or use `default` to reset. Notifications apply to the selected Discord channel, reply suggestions apply globally, bot responses apply to Discord globally, and Local LLM options apply to the current conversation/channel. The settings screen also allows channel-specific changes. View and edit Teams in Web settings.
 
 `/models` becomes `/backend models [type]`. Discord and Web share `/secret on|off|status`; `/restart` is no longer listed. Use the administrative CLI for restarting and the running-task button for extending time. The secret feature and stored settings are retained.
 
@@ -796,7 +796,7 @@ xangi tool models --backend codex
 xangi tool models --backend codex --use gpt-5.4 --effort high
 ```
 
-Use `status` to inspect current state or settings. The former settings action `show` is not accepted. `list` still lists registered entries, and Team definitions are available in Web settings or `xangi team show`.
+Use `status` to check settings and `list` to see registered entries. View Team details in Web settings or with `xangi team show`.
 
 For natural-language setting changes, the agent uses `runtime_settings` rather than executing an arbitrary slash-command string. It accepts structured and validated `status` / `set` / `reset` actions for `backend`, `llmmode`, `autoreply`, `notify`, `threadmode`, `replysuggestions`, and `respondtobots`, then writes through the same persistence path as the native commands. In a Discord thread, pass the parent channel ID via `--channel`.
 
@@ -1764,7 +1764,7 @@ Single Markdown line endings render as line breaks by default. Toggle **Markdown
 
 Directed requests use bearer-authenticated HTTP to URLs registered in `INTER_INSTANCE_CHAT_PEERS` by default. `INTER_INSTANCE_CHAT_ALLOWED_PEERS` accepts a comma-separated inbound allowlist; when unset or `*`, any instance holding the shared token is allowed.
 
-Web Projects group conversations and shared context. See Shared projects and agents below for management and migration.
+For Web Project settings, see [Shared projects and agents](#shared-projects-and-agents).
 
 The same server exposes a browser/editor for the configured `WORKSPACE_PATH` at `http://localhost:<WEB_CHAT_PORT>/workspace`. It browses directories and edits files up to 1 MiB, including Markdown, text, JSON/JSONL/YAML/TOML, common C/C++, Rust, Go, Astro, Vue, Svelte, and Sass-family source formats, plus logs, diffs, patches, TSV, and CFG files. Relative file links in Markdown previews resolve from the document’s folder and retain the selected workspace. Markdown can switch between editing and preview, and `Ctrl/Cmd+S` saves. Choose the workspace in the labeled top bar. The `表示` menu provides sorting by name or modification time and filtering by Markdown frontmatter `tags`. In the two-column layout, including on iPad, use the same top-bar `☰` button as Chat to hide or show the file list without losing edits or its width. The file list width can be changed with dragging or arrow keys; on phones, the file list and editor switch as full-screen views. Text-file references in Web Chat answers open this screen through `/workspace?path=...`; a `:12` or `#L12` location opens edit mode and selects that line. Edit mode shows line numbers by default. The `行番号` (line numbers) checkbox in the header toggles them and remembers the preference in the same browser. With line numbers enabled, long lines scroll horizontally instead of wrapping; disabling them restores wrapping. Markdown and HTML previews do not show line numbers. The `Open raw` header action keeps the direct-file response available. `MEDIA:` inside fenced or inline code remains explanatory text instead of becoming media.
 
@@ -2191,13 +2191,11 @@ Use “Conversation status” below “All conversations” to filter by All (th
 
 On desktop, drag the right edge of the chat sidebar to resize it; the width persists across reloads in the same browser. Focus the divider to use Left/Right (Shift for larger steps) or Home/End. Double-click to restore the default width, or press Escape during a drag to cancel. Narrowing the window keeps your saved width. Mobile keeps the existing drawer controls.
 
-Projects group conversations and shared instructions. Agents independently define a name, basic instructions, workspace and AI settings. Projects can select a default Agent or Team for new conversations. Outside a Project, new conversations can select any registered agent. Moving a conversation between projects preserves its selected agent. Selected Agents take precedence; clear the Agent before changing individual settings.
+Projects group conversations. Use shared instructions for reference notes and URLs. Choose a default Agent or Team for new conversations. Moving a conversation to another project preserves its assignee. Clear the assigned Agent before changing individual AI settings.
 
 See [Shared projects and agents](design.md#shared-projects-and-agents).
 
-For rollback, stop xangi and restore the pre-upgrade backup as a set. The legacy file does not include edits made after migration.
-
-The Agents section in Settings supports creating, editing and deleting agents and shows their names, roles and models. The Projects screen links directly to the Agents and Workspace sections in Settings. The new-conversation selector always offers every registered agent. Agents used by open or running conversations cannot be deleted; closed conversations do not block deletion.
+The Agents section in Settings supports creating, editing and deleting agents and shows their names, basic instructions and models. The Projects screen links directly to the Agents and Workspace sections in Settings. The new-conversation selector always offers every registered agent. Agents used by open or running conversations cannot be deleted; closed conversations do not block deletion.
 
 If deleting an agent fails, the confirmation dialog stays open and displays the reason. Remove agents used as Team leaders or members from the Team settings first. You can cancel or retry from the confirmation dialog.
 
@@ -2278,7 +2276,7 @@ A project groups instructions, conversations and artifacts. Avatar owns appearan
 
 ### Asking the default agent
 
-Settings → Agents lists the default agent with a default badge. Its editor contains name, workspace, work-channel and global AI/model/effort settings; the former separate global AI panel is consolidated here. AI settings still use the existing global runtime-settings API and storage. Renaming preserves the reserved xangi:default ID and channel bindings. The selected workspace applies to new default and unassigned conversations; existing sessions retain their workspace snapshots and individual channel overrides remain effective. Default cannot be deleted. Bind one Discord/Slack work channel to receive request threads.
+Settings → Agents lists the default agent with a default badge. Its editor contains name, workspace, work-channel and global AI/model/effort settings. Renaming preserves the reserved xangi:default ID and channel bindings. The selected workspace applies to new default and unassigned conversations; existing sessions retain their workspace snapshots and individual channel overrides remain effective. Default cannot be deleted. Bind one Discord/Slack work channel to receive request threads.
 
 `xangi agent list` includes the reserved `xangi:default` target. Use `xangi agent run default --task "question and necessary background"` (or `run xangi:default`) to ask it. It uses the instance's default workspace and AI settings in a new conversation, not the caller's settings or an existing parent's conversation history. Results return through the existing completion delivery and `status` / `wait` commands. Answers are information, not user authorization.
 
@@ -2301,16 +2299,17 @@ Previously loaded favorites appear immediately in the same tab while their regis
 
 Extensions open inside the app while keeping the navigation rail available. The favorites rail scrolls with a wheel, touch, or keyboard without a visible scrollbar. Favorites load from installed metadata without waiting for every extension status check; use the catalog to check stopped extensions.
 
-Use “☆ お気に入り” on installed extensions with a UI to save favorites. Open an extension by selecting its name in the Favorites list. Turn “サイドバー表示” OFF to keep a favorite in that list while hiding it from the left rail and mobile More menu. Existing and new favorites default to ON. On mobile, open them from the More menu. The Favorites section at the top of Extensions provides up/down buttons and removal. Use “編集” to rename a favorite (up to 80 characters); save an empty name to restore the default. Default labels omit the leading `xangi-`, and extensions have distinct vector icons. Rail labels wrap to two lines and expand on hover or keyboard focus; the mobile More menu wraps the full name. Settings are saved on the xangi host and shared by devices connected to it; reopening or focusing the page refreshes them. Removed extensions or entries without a valid UI registration link to the catalog so their status can be checked.
+Select “☆ お気に入り” on an installed extension with a UI. Open it by selecting its name in the Favorites list. Devices connected to the same xangi instance share these settings.
+
+- Use the arrows to reorder favorites and “編集” to rename them. Save a blank name to restore the default label without the leading `xangi-`.
+- Turn off “サイドバー表示” to hide a favorite from the desktop sidebar and mobile More menu. It stays available in Favorites.
+- Remove favorites from the same list. If an extension cannot open, check its status in the extensions catalog.
 
 <a id="agent-command-guidance"></a>
 
-Delegation instructions use the absolute CLI path of the running instance, so login-shell PATH changes cannot select another xangi installation. Search controls are labeled for projects or agents and appear only on lists, not create/edit forms. Names beginning with `Avatar:` receive no special filtering.
+Delegation instructions use the absolute CLI path of the running instance, so login-shell PATH changes cannot select another xangi installation.
 
 See [External inbox Agent settings](design.md#external-inbox-agent-settings).
-
-The separate shared reference material field has been removed. Put descriptions and URLs in shared instructions. Existing text in the retired field is moved into shared instructions once when loaded.
-
 
 ### File changes and HTML previews in conversations
 
@@ -2362,11 +2361,11 @@ Discovery lists tools-capable models from the public API; listing does not guara
 
 ### Teams (member groups)
 
-One Agent may occupy multiple independent member slots. Use the `memberId` returned by `team show` in `--assignments-json '[{"memberId":"SLOT_ID","task":"independent work"}]'`. Legacy `agentId` assignments remain valid only when that Agent has one slot. Omitted slot IDs are generated when saving; existing unique Agent IDs remain valid slot IDs.
+One Agent may occupy multiple independent member slots. Use the `memberId` returned by `team show` in `--assignments-json '[{"memberId":"SLOT_ID","task":"independent work"}]'`.
 
-Create Teams with members and shared instructions in Settings or in conversation. The calling conversation leads unless an optional leader Agent is selected. Subleaders and reporting lines are not configurable.
+Create Teams with members and shared instructions in Settings or in conversation. The calling conversation leads unless an optional leader Agent is selected.
 
-Agents have basic instructions describing expertise and standing behavior. Legacy Agent role text migrates into these instructions; identical copied Team assignments are cleared while distinct assignments are preserved. The optional Team-specific assignment is separate and is not copied from the Agent. Leave it blank for the caller to decide the current work.
+Use the Agent’s basic instructions for expertise and general behavior. Fill in the optional Team assignment for work specific to this Team, or leave it blank for the leader to assign.
 
 Teams are selected with `team run`, not assigned to channels. Inspect registered Teams in Web settings or with `xangi team list/show`. Each Agent may be assigned to zero or one channel across Discord and Slack. Clear the existing assignment before moving it; busy assignments cannot change.
 
@@ -2419,7 +2418,9 @@ See [Child agent status checks and result delivery](design.md#child-agent-status
 
 ### Incomplete Local LLM tool calls
 
-If a Local LLM tool generation hits the output limit or omits required arguments, no tools from that response execute. The runner asks for smaller, complete writes or edits with at most two regeneration attempts, then reports failure if recovery fails. Earlier successful changes remain. The `incomplete_generation` event records finish reason, output token count, and missing argument names.
+During local tool use, the runner estimates the combined cost of instructions, tool definitions, images and history before each inference. If the answer reserve does not fit, it shortens older tool results first on the outgoing copy, retaining both ends, and caps output to the remaining space. Retrieve narrower ranges if you need omitted details. When the server explicitly rejects the context during a tool round, the runner retries the inference only if it can shorten results further. Match `LOCAL_LLM_NUM_CTX` to the effective server limit.
+
+If a Local LLM tool generation hits the output limit or omits required arguments, no tools from that response execute. On an output limit, if answer space is low or input usage is unknown, the runner shortens tool results oldest first in the retry prompt only, keeping the beginning and end of each result. It requests a brief answer using existing evidence or a smaller, complete action with at most two regeneration attempts, then reports failure if recovery fails. Earlier successful changes remain. The `incomplete_generation` event records finish reason, input and output token counts, and missing argument names.
 
 Regeneration, step-limit, stop-hook, and pseudo-tool recovery feedback remain internal instructions, distinct from human input. At the OpenAI-compatible and Ollama API boundaries, they become `user` messages in their original order, while the base `system` prompt stays at the beginning. This allows recovery with templates such as Qwen that reject mid-conversation system messages. Internal instructions are distinguished within the active session; existing transcript restoration does not restore them, just as it does not restore intermediate tool messages.
 

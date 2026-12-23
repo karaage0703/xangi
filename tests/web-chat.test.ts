@@ -4672,7 +4672,7 @@ describe('web-chat HTTP API', () => {
     await linkExtension(manifestPath, { autostart: false });
     writeFileSync(
       join(process.env.DATA_DIR!, 'extension-favorites.json'),
-      JSON.stringify([manifest.id])
+      JSON.stringify([{ id: manifest.id }])
     );
 
     const listedExtension = async () => {
@@ -5126,7 +5126,7 @@ process.stdin.on('end', () => server.close());
     expect((await mutate({ id: '../invalid', action: 'remove' })).status).toBe(400);
     writeFileSync(
       join(process.env.DATA_DIR!, 'extension-favorites.json'),
-      JSON.stringify(['removed', 'other'])
+      JSON.stringify([{ id: 'removed' }, { id: 'other' }])
     );
     expect(await (await fetch(url)).json()).toEqual({
       favorites: [

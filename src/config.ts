@@ -260,8 +260,6 @@ export interface Config {
     enabled: boolean;
     startupEnabled: boolean;
   };
-  // 後方互換性のため残す
-  claudeCode: AgentConfig;
 }
 
 export function loadConfig(): Config {
@@ -579,8 +577,6 @@ export function loadConfig(): Config {
       enabled: process.env.SCHEDULER_ENABLED !== 'false', // デフォルトで有効
       startupEnabled: process.env.STARTUP_ENABLED !== 'false', // デフォルトで有効
     },
-    // 後方互換性のため残す
-    claudeCode: agentConfig,
   };
 
   // 検証結果をまとめて報告（問題なしなら無音、XANGI_CONFIG_STRICT=true なら throw）

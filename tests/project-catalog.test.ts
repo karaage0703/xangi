@@ -23,34 +23,20 @@ describe('shared projects and agents', () => {
     expect(reloaded.execution(undefined, 'xangi:default')?.name).toBe('borot');
     expect(reloaded.agents()).toHaveLength(0);
   });
-  it('retires old fields into editable instructions once and drops them from new saves', () => {
+  it.each([
+    ['projects', 'goal'], ['projects', 'materials'], ['agents', 'expertise'], ['agents', 'role'],
+  ])('rejects retired %s.%s without overwriting instructions', (collection, field) => {
     const dir = root();
     const catalog = new ProjectCatalog(dir);
-    const agent = catalog.saveAgent({ name: 'Writer', prompt: 'individual' });
-    const project = catalog.create({
-      name: 'Talk',
-      prompt: 'shared',
-      agentIds: [agent.id],
-      defaultAgentId: agent.id,
-    });
+    catalog.saveAgent({ name: 'Writer', prompt: 'individual' });
+    catalog.create({ name: 'Talk', prompt: 'shared' });
     const file = join(dir, 'project-catalog.json');
     const raw = JSON.parse(readFileSync(file, 'utf8'));
-    raw.agents[0].expertise = 'slides';
-    raw.projects[0].goal = 'teach';
-    raw.projects[0].materials = 'reference';
-    writeFileSync(file, JSON.stringify(raw));
-    let loaded = new ProjectCatalog(dir);
-    expect(loaded.agent(agent.id)?.prompt).toBe('slides\n\nindividual');
-    expect(loaded.get(project.id)?.prompt).toBe('reference\n\nteach\n\nshared');
-    expect(loaded.agent(agent.id)).not.toHaveProperty('expertise');
-    expect(loaded.get(project.id)).not.toHaveProperty('goal');
-    expect(loaded.get(project.id)).not.toHaveProperty('materials');
-    const migrated = readFileSync(file, 'utf8');
-    loaded = new ProjectCatalog(dir);
-    expect(readFileSync(file, 'utf8')).toBe(migrated);
-    expect(loaded.execution(project.id)?.prompt).toContain('reference\n\nteach\n\nshared');
-    expect(loaded.saveAgent({ name: 'New', expertise: 'ignored' })).not.toHaveProperty('expertise');
-    expect(loaded.create({ name: 'New', goal: 'ignored' })).not.toHaveProperty('goal');
+    raw[collection][0][field] = 'keep me';
+    const before = JSON.stringify(raw);
+    writeFileSync(file, before);
+    expect(() => new ProjectCatalog(dir)).toThrow('旧形式');
+    expect(readFileSync(file, 'utf8')).toBe(before);
   });
   it('selects any agent independently of projects and keeps child instructions separate', () => {
     const catalog = new ProjectCatalog(root());
@@ -66,68 +52,27 @@ describe('shared projects and agents', () => {
     expect(catalog.get(p.id)?.prompt).toBe('shared');
   });
 
-  it.each([false, true])(
-    'migrates without leaking project prompts (previous catalog: %s)',
-    (previousCatalog) => {
-      const dir = root();
-      const legacy = JSON.stringify({
-        version: 1,
-        projects: [
-          {
-            id: 'old',
-            name: 'Reviewer',
-            prompt: 'review carefully',
-            backend: 'codex',
-            model: 'test-model',
-            workspaceId: 'work',
-            createdAt: 'then',
-            updatedAt: 'now',
-          },
-        ],
-      });
-      writeFileSync(join(dir, 'web-projects.json'), legacy);
-      if (previousCatalog) {
-        const old = JSON.parse(legacy).projects[0];
-        writeFileSync(
-          join(dir, 'project-catalog.json'),
-          JSON.stringify({
-            version: 1,
-            agents: [{ ...old, role: '', expertise: '' }],
-            projects: [
-              {
-                ...old,
-                backend: undefined,
-                model: undefined,
-                prompt: '',
-                goal: '',
-                materials: '',
-                agentIds: [old.id],
-                defaultAgentId: old.id,
-              },
-            ],
-          })
-        );
-      }
-      let catalog = new ProjectCatalog(dir);
-      expect(catalog.get('old')).toMatchObject({
-        id: 'old',
-        prompt: 'review carefully',
-        workspaceId: 'work',
-      });
-      expect(catalog.agent('old')).toMatchObject({ prompt: '', model: 'test-model' });
-      expect(catalog.execution('old', 'old')).toMatchObject({
-        prompt: expect.stringContaining('review carefully'),
-        model: 'test-model',
-      });
-      const other = catalog.create({ name: 'Unrelated', agentIds: ['old'], defaultAgentId: 'old' });
-      expect(catalog.execution(other.id)?.prompt).not.toContain('review carefully');
-      catalog.update('old', { prompt: 'new instructions' });
-      catalog = new ProjectCatalog(dir);
-      expect(catalog.agents()).toHaveLength(1);
-      expect(catalog.get('old')?.prompt).toBe('new instructions');
-      expect(readFileSync(join(dir, 'web-projects.json'), 'utf8')).toBe(legacy);
-    }
-  );
+  it('does not shadow an old Web Project file with an empty catalog', () => {
+    const dir = root();
+    const old = join(dir, 'web-projects.json');
+    const before = JSON.stringify({ version: 1, projects: [] });
+    writeFileSync(old, before);
+    expect(() => new ProjectCatalog(dir)).toThrow('旧形式');
+    expect(readFileSync(old, 'utf8')).toBe(before);
+    expect(() => readFileSync(join(dir, 'project-catalog.json'))).toThrow('ENOENT');
+  });
+  it('requires separated prompts and ignores stale Web Project backups after migration', () => {
+    const dir = root();
+    new ProjectCatalog(dir).create({ name: 'Current', prompt: 'keep' });
+    writeFileSync(join(dir, 'web-projects.json'), '{}');
+    expect(new ProjectCatalog(dir).list()[0].prompt).toBe('keep');
+    const file = join(dir, 'project-catalog.json');
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    delete raw.projectPromptsSeparated;
+    writeFileSync(file, JSON.stringify(raw));
+    expect(() => new ProjectCatalog(dir)).toThrow('旧形式');
+    expect(readFileSync(file, 'utf8')).toBe(JSON.stringify(raw));
+  });
   it('reuses an agent in two projects without sharing project-specific context', () => {
     const catalog = new ProjectCatalog(root());
     const a = catalog.saveAgent({
@@ -209,25 +154,6 @@ describe('shared projects and agents', () => {
     );
     expect(reloaded.agent(a.id)?.localLlmMode).toBeUndefined();
   });
-});
-
-it('merges legacy Agent roles once and migrates named hierarchy members without dropping instructions',()=>{
- const dir=mkdtempSync(join(tmpdir(),'simplify-team-'));
- try {
-  const c=new ProjectCatalog(dir);
-  const a=c.saveAgent({name:'Lead',prompt:'standing instructions'});
-  const b=c.saveAgent({name:'Member',prompt:'member instructions'});
-  const t=c.saveTeam({name:'Team',members:[{agentId:a.id},{agentId:b.id,role:'review'}]});
-  const file=join(dir,'project-catalog.json');const raw=JSON.parse(readFileSync(file,'utf8'));
-  raw.agents[0].role='specialty';raw.teams[0].members[0].role='specialty';raw.teams[0].leadership='fixed';raw.teams[0].members[1].reportsTo=a.id;
-  writeFileSync(file,JSON.stringify(raw));
-  const migrated=new ProjectCatalog(dir);
-  expect(migrated.agent(a.id)?.prompt).toBe('specialty\n\nstanding instructions');
-  expect(migrated.agent(a.id)).not.toHaveProperty('role');
-  expect(migrated.team(t.id)).toMatchObject({leadership:'caller',members:[{agentId:a.id,role:''},{agentId:b.id,role:'review'}]});
-  expect(migrated.team(t.id)?.members.some(m=>m.reportsTo)).toBe(false);
-  const saved=readFileSync(file,'utf8');new ProjectCatalog(dir);expect(readFileSync(file,'utf8')).toBe(saved);
- }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
 it('ignores the retired Project channel stored by an older release', () => {

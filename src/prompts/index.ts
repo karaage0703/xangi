@@ -1,4 +1,4 @@
-export { CHAT_SYSTEM_PROMPT_RESUME, buildChatSystemResume } from './chat-system-resume.js';
+export { buildChatSystemResume } from './chat-system-resume.js';
 export {
   CHAT_SYSTEM_PROMPT_PERSISTENT,
   buildChatSystemPersistent,

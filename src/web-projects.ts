@@ -1,6 +1,5 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   ALL_AGENT_BACKENDS,
   EFFORT_LEVELS,
@@ -59,125 +58,8 @@ export interface WebProjectStateIssue {
   recovery: 'disable-backend-settings' | 'skip-project';
 }
 
-export class WebProjectStore {
-  private state: PersistedWebProjects;
-
-  constructor(private readonly filePath: string) {
-    this.state = this.load();
-  }
-
-  static fromDataDir(dataDir: string): WebProjectStore {
-    return new WebProjectStore(join(dataDir, PROJECTS_FILE));
-  }
-
-  list(): WebProject[] {
-    return this.state.projects
-      .map((project) => ({ ...project }))
-      .sort((left, right) => left.name.localeCompare(right.name));
-  }
-
-  get(id: string): WebProject | undefined {
-    const project = this.state.projects.find((candidate) => candidate.id === id);
-    return project ? { ...project } : undefined;
-  }
-
-  create(
-    input: { name: string; prompt?: string; workspaceId?: string } & WebProjectBackendInput
-  ): WebProject {
-    const name = normalizeName(input.name);
-    const prompt = normalizePrompt(input.prompt ?? '');
-    const backendSettings = normalizeBackendSettings(input);
-    this.assertUniqueName(name);
-    const timestamp = new Date().toISOString();
-    const project: WebProject = {
-      id: randomUUID(),
-      name,
-      prompt,
-      ...backendSettings,
-      workspaceId: normalizeWorkspaceId(input.workspaceId),
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    };
-    this.state.projects.push(project);
-    this.persist();
-    return { ...project };
-  }
-
-  update(
-    id: string,
-    input: { name?: string; prompt?: string; workspaceId?: string | null } & WebProjectBackendInput
-  ): WebProject {
-    const project = this.state.projects.find((candidate) => candidate.id === id);
-    if (!project) throw new WebProjectError('Projectが見つかりません', 404);
-    const name = input.name === undefined ? project.name : normalizeName(input.name);
-    const prompt = input.prompt === undefined ? project.prompt : normalizePrompt(input.prompt);
-    const backendSettings =
-      input.backend === undefined && input.model === undefined && input.effort === undefined
-        ? { backend: project.backend, model: project.model, effort: project.effort }
-        : normalizeBackendSettings(input);
-    this.assertUniqueName(name, id);
-    project.name = name;
-    project.prompt = prompt;
-    project.backend = backendSettings.backend;
-    project.model = backendSettings.model;
-    project.effort = backendSettings.effort;
-    if (input.workspaceId !== undefined) {
-      project.workspaceId = normalizeWorkspaceId(input.workspaceId ?? undefined);
-    }
-    project.updatedAt = new Date().toISOString();
-    this.persist();
-    return { ...project };
-  }
-
-  remove(id: string): boolean {
-    const index = this.state.projects.findIndex((candidate) => candidate.id === id);
-    if (index < 0) return false;
-    this.state.projects.splice(index, 1);
-    this.persist();
-    return true;
-  }
-
-  private load(): PersistedWebProjects {
-    if (!existsSync(this.filePath)) return { version: PROJECTS_VERSION, projects: [] };
-    try {
-      return parseProjects(readFileSync(this.filePath, 'utf8'), (issue) => {
-        const project = issue.projectName || issue.projectId || '(unknown)';
-        const action =
-          issue.recovery === 'disable-backend-settings'
-            ? 'backend/model/effortを無効化して継続します'
-            : 'このProjectをスキップして継続します';
-        console.warn(
-          `[web-projects] Project ${JSON.stringify(project)}: ${issue.message}。${action}`
-        );
-      });
-    } catch (error) {
-      throw new Error(
-        `Web Project設定を読み込めません: ${error instanceof Error ? error.message : String(error)}`
-      );
-    }
-  }
-
-  private assertUniqueName(name: string, excludedId?: string): void {
-    const normalized = name.toLocaleLowerCase();
-    if (
-      this.state.projects.some(
-        (project) => project.id !== excludedId && project.name.toLocaleLowerCase() === normalized
-      )
-    ) {
-      throw new WebProjectError('同じ名前のProjectがすでにあります', 409);
-    }
-  }
-
-  private persist(): void {
-    mkdirSync(dirname(this.filePath), { recursive: true });
-    const temporaryPath = `${this.filePath}.tmp-${process.pid}`;
-    writeFileSync(temporaryPath, `${JSON.stringify(this.state, null, 2)}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-    renameSync(temporaryPath, this.filePath);
-  }
-}
+export const LEGACY_PROJECT_ERROR =
+  '旧形式のProject・Agent・Team設定です。バックアップを取り、移行対応版で変換してから更新してください';
 
 export function validateWebProjectsState(dataDir: string): WebProjectStateIssue[] {
   const catalogPath = join(dataDir, 'project-catalog.json');
@@ -193,6 +75,7 @@ export function validateWebProjectsState(dataDir: string): WebProjectStateIssue[
       recovery: 'skip-project',
     });
   }
+  if (!issues.length) issues.push({ message: LEGACY_PROJECT_ERROR, recovery: 'skip-project' });
   return issues;
 }
 
@@ -202,13 +85,21 @@ export function validateProjectCatalogRaw(raw: string): WebProjectStateIssue[] {
     const state = JSON.parse(raw);
     if (state.version !== 1 || !Array.isArray(state.projects) || !Array.isArray(state.agents))
       throw new Error('project-catalog形式が不正です');
+    if (
+      state.projectPromptsSeparated !== true ||
+      Object.hasOwn(state, 'parties') ||
+      state.projects.some((p: object) => 'goal' in p || 'materials' in p) ||
+      state.agents.some((a: object) => 'expertise' in a || 'role' in a) ||
+      state.teams?.some(
+        (team: import('./teams.js').Team) =>
+          team.leadership !== 'caller' || team.members.some((member) => member.reportsTo)
+      )
+    )
+      throw new Error(LEGACY_PROJECT_ERROR);
     for (const items of [state.projects, state.agents])
       parseProjects(JSON.stringify({ version: 1, projects: items }), (issue) => issues.push(issue));
     for (const agent of state.agents) {
-      if (agent.role !== undefined && typeof agent.role !== 'string')
-        throw new Error('エージェント情報が不正です');
       normalizeAgentOptions(agent);
-      normalizePrompt(agent.role || '');
     }
   } catch (error) {
     issues.push({

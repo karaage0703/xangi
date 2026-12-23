@@ -176,6 +176,7 @@ it('runs two real isolated child processes, tracks readiness, preserves historie
   });
   const dirA = join(dataDir, 'agent-connections', a.id),
     dirB = join(dataDir, 'agent-connections', b.id);
+  expect(new ProjectCatalog(dirA).agent(agent.id)?.id).toBe(agent.id);
   const historyA = JSON.parse(await readFile(join(dirA, 'sessions.json'), 'utf8'));
   const historyB = JSON.parse(await readFile(join(dirB, 'sessions.json'), 'utf8'));
   expect(historyA.pid).not.toBe(historyB.pid);

@@ -166,7 +166,7 @@ With `WEB_CHAT_ENABLED=true`, it serves both the Web UI and APIs. A headless set
 - Attachment uploads use `XMLHttpRequest.upload` progress events to show the file name, position within a multi-file selection, and transfer percentage above the composer on both desktop and mobile
 - Workspace and uploaded files honor byte `Range` requests with `206 Content-Range`, allowing media elements including iPhone Safari to load metadata, seek, and play. Unsatisfiable ranges return `416`
 - A transient session-detail read failure appears only after the safe GET retries are exhausted. A later successful read clears that read error without hiding a newer send or upload error
-- Projects and reusable agents share the atomic `DATA_DIR/project-catalog.json` document. Sessions retain `projectId` and optional `selectedAgentId`. Legacy IDs survive migration; creation does not create a directory or Git repository. Execution combines shared context with the selected agent instructions.
+- Projects and reusable agents share the atomic `DATA_DIR/project-catalog.json` document. Sessions retain `projectId` and optional `selectedAgentId`. Creation does not create a directory or Git repository. Execution combines shared context with the selected agent instructions.
 - The Settings and Web Projects screens register existing absolute paths in the central workspace registry and can unregister unused workspaces. Unregistering never changes the directory or its files and is rejected for the default workspace, agent or existing-session references, and platform channel bindings
 - `xangi service restart` and `xangi tool system_restart` use the new CLI to validate the production Web Project state read-only before requesting a restart. An incompatible state blocks the restart without modifying the state file
 - Web backend resolution uses conversation override (`/backend set`) first, then the selected agent settings, then the runtime default. `/backend reset` removes only the conversation override. If moving a conversation changes provider backend, xangi does not reuse the old provider session ID and preloads the saved transcript into the next turn to preserve context
@@ -831,7 +831,7 @@ Streaming holds suffixes matching secret prefixes and suppresses further text wh
 
 ```
 AI CLI (Claude Code, etc.)
-  → xangi tool (canonical CLI; xangi-cmd is a compatibility shim)
+  → xangi tool
   → HTTP POST http://localhost:<port>/api/execute
   → tool-server (inside xangi process)
   → Discord REST API / Scheduler / Settings
@@ -1145,7 +1145,7 @@ This is a representative responsibility map, not a fixed exhaustive inventory. R
 ```
 bin/
 ├── xangi               # Canonical session/service/tool CLI; managed bundles use bundled Node.js
-└── xangi-cmd           # Backward-compatible shim that delegates to xangi tool
+└── xangi-cmd           # Delegates to xangi tool
 
 src/
 ├── index.ts            # Entry point (startup sequence)
@@ -1221,7 +1221,7 @@ src/
 │   ├── terminal-session-cmd.ts # Terminal session operations
 │   ├── xangi.ts        #   User-facing terminal CLI entry point
 │   ├── tool-command.ts #   Shared tool-server dispatcher
-│   └── xangi-cmd.ts    #   Backward-compatible entry point
+│   └── xangi-cmd.ts    #   xangi-cmd entry point
 ├── inter-instance-chat/ # Inter-instance chat (authenticated HTTP / session history)
 ├── local-llm/          # Local LLM adapter
 │   ├── runner.ts       #   Main runner (session management, tool execution loop)
@@ -1356,7 +1356,11 @@ See [Agent execution settings](usage.md#agent-execution-settings).
 
 The favorites GET reads installed manifest names and UI declarations without waiting for every extension status action. The client keeps a 30-minute display cache in sessionStorage for the same tab and refreshes it on mount/focus, retaining entries after read failures. `/extensions/:id` renders shared app navigation around an iframe backed by the existing authenticated proxy. The host supplies appearance hints without deleting extension-owned controls; extensions choose their own presentation. Back/Forward use native browser history including iframe entries, and remain usable while displaying an extension because the parent Navigation API cannot report child-frame history boundaries.
 
-`ExtensionFavorites` atomically replaces `DATA_DIR/extension-favorites.json`, an ordered array of objects with `id` and optional `displayName` and `showInSidebar`. The boolean sidebar flag defaults to visible when omitted. Hidden entries remain available as links in the Favorites list. Legacy ID-string arrays remain readable and migrate on the next mutation. `GET /api/extension-favorites` resolves installed manifest names and UI registration. Same-host guarded `POST` applies add/remove/up/down/rename/set-sidebar operations to the latest file instead of accepting a stale replacement array. Additions require an installed extension with a UI; missing entries remain removable. Corrupt files fail without being overwritten. Devices share host settings, refreshed on mount, focus, and local change events. Names accept up to 80 characters on one line; an empty name restores the default with the leading `xangi-` removed. The UI shares small SVG icons, with a generic fallback for unknown extensions. Favorites do not alter runtime state or permissions.
+Favorites are stored in `DATA_DIR/extension-favorites.json` as an ordered array. Each entry has an `id` and optional `displayName` and `showInSidebar` fields. Sidebar visibility defaults to `true`.
+
+- `GET /api/extension-favorites` resolves display names and UI availability from installed manifests.
+- Same-host `POST` requests add, remove, reorder, rename or toggle visibility. Additions require an installed extension with a UI. Entries for removed extensions can still be deleted.
+- Display names are limited to 80 characters on one line. Each operation reads the latest file and replaces it atomically. Corrupt files are never overwritten.
 
 
 ### External inbox Agent settings
@@ -1389,7 +1393,7 @@ See [Teams (member groups)](usage.md#teams-member-groups).
 
 The main runtime resolves the recipient’s work channel and Discord Bot for both standalone Agent requests and Team member requests. Requests from dedicated Bots use the same resolution over IPC. The caller session’s dedicated Discord Bot, when configured, posts the assignment and creates the thread. If the current Discord connection already serves that Agent, it is reused. Without a dedicated Discord connection for the caller, the main runtime uses the shared Bot when available, then the recipient’s Bot. The runtime that accepts the request retains execution and completion delivery, and the Agent Run stores the responding Bot connection and thread IDs. The main runtime restores saved routes at startup and checks the posting Bot and allowed user before forwarding follow-ups or controls to the original run. Requests targeting the default Agent use the main runtime’s AI defaults. Requests from secret conversations are kept out of work channels. Assignment posts do not trigger automatic Bot replies.
 
-`project-catalog.json` stores Teams, `channel-agents.json` stores channel Agents. APIs are `GET/POST /api/teams` and `PATCH/DELETE /api/teams/:id`. Legacy groups migrate to caller leadership, clearing reporting lines but preserving named Agents and assignment text; a redundant built-in root is removed. Saved conversation snapshots also upgrade on resume. Old party command/API aliases are not provided. Startup backs up retired Team assignments and ambiguous duplicate Agent assignments to `channel-assignments-before-single-agent.json`, then clears them. Unique Agent assignments and registered Teams are retained.
+`project-catalog.json` stores Teams, `channel-agents.json` stores channel Agents. APIs are `GET/POST /api/teams` and `PATCH/DELETE /api/teams/:id`.
 
 
 ### Child agent status checks and result delivery
