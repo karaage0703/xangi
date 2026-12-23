@@ -1,8 +1,6 @@
 import type { ChannelOverride } from './backend-resolver.js';
-import { migrateTeamState } from './team-migration.js';
 import {
   normalizeTeam,
-  upgradeLegacyTeam,
   teamCallerInstructions,
   teamAgentId,
   defaultTeamAgent,
@@ -15,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join } from 'node:path';
 import {
   validateProjectCatalogRaw,
-  WebProjectStore,
+  LEGACY_PROJECT_ERROR,
   WebProjectError,
   normalizeName,
   normalizePrompt,
@@ -38,7 +36,7 @@ export interface SharedProject extends WebProject {
 }
 interface Catalog {
   version: 1;
-  projectPromptsSeparated?: boolean;
+  projectPromptsSeparated: true;
   projects: SharedProject[];
   agents: SharedAgent[];
   teams?: Team[];
@@ -55,79 +53,12 @@ export class ProjectCatalog {
       const issues = validateProjectCatalogRaw(raw);
       if (issues.length)
         throw new Error(`Invalid project catalog: ${issues.map((i) => i.message).join('; ')}`);
-      const state = JSON.parse(raw, migrateTeamState) as Catalog;
-      if (state.version !== 1 || !Array.isArray(state.projects) || !Array.isArray(state.agents))
-        throw new Error('Invalid project catalog');
-      for (const project of state.projects) Reflect.deleteProperty(project, 'channel');
-      const legacyAgentRoles = new Map(state.agents.map((a) => [a.id, a.role]));
-      // Retire the old fields once, retaining their text in the editable instructions.
-      let retiredFields = JSON.stringify(state) !== JSON.stringify(JSON.parse(raw));
-      for (const [items, field] of [
-        [state.projects, 'goal'],
-        [state.projects, 'materials'],
-        [state.agents, 'expertise'],
-        [state.agents, 'role'],
-      ] as const) {
-        for (const item of items) {
-          const record = item as unknown as Record<string, unknown>;
-          if (!Object.hasOwn(record, field)) continue;
-          const text = typeof record[field] === 'string' ? record[field].trim() : '';
-          if (text) item.prompt = [text, item.prompt].filter(Boolean).join('\n\n');
-          delete record[field];
-          retiredFields = true;
-        }
-      }
-      for (const team of state.teams || []) {
-        for (const member of team.members) {
-          if (member.role && member.role === legacyAgentRoles.get(member.agentId)) {
-            member.role = '';
-            retiredFields = true;
-          }
-        }
-        const upgraded = upgradeLegacyTeam(team);
-        if (upgraded !== team) {
-          Object.assign(team, upgraded);
-          retiredFields = true;
-        }
-        normalizeTeam({ ...team }, state.agents);
-      }
-      this.state = state;
-      if (retiredFields) this.persist(state);
-      if (!state.projectPromptsSeparated) {
-        // Only repair untouched migration output; never move edited agent instructions.
-        for (const legacy of WebProjectStore.fromDataDir(dataDir).list()) {
-          const project = state.projects.find((p) => p.id === legacy.id);
-          const agent = state.agents.find((a) => a.id === legacy.id);
-          if (
-            project &&
-            agent &&
-            !project.prompt &&
-            agent.prompt === legacy.prompt &&
-            agent.updatedAt === legacy.updatedAt
-          ) {
-            project.prompt = legacy.prompt;
-            agent.prompt = '';
-            delete agent.workspaceId;
-          }
-        }
-        state.projectPromptsSeparated = true;
-        this.persist(state);
-      }
+      this.state = JSON.parse(raw) as Catalog;
+      for (const project of this.state.projects) Reflect.deleteProperty(project, 'channel');
+      for (const team of this.state.teams || []) normalizeTeam({ ...team }, this.state.agents);
     } else {
-      const legacy = WebProjectStore.fromDataDir(dataDir).list();
-      this.state = {
-        version: 1,
-        projectPromptsSeparated: true,
-        agents: legacy.map(({ workspaceId: _workspaceId, ...p }) => ({
-          ...p,
-          prompt: '',
-          role: '',
-        })),
-        projects: legacy.map(({ backend: _backend, model: _model, effort: _effort, ...p }) => ({
-          ...p,
-        })),
-      };
-      // Preserve the original web-projects.json unchanged for rollback.
+      if (existsSync(join(dataDir, 'web-projects.json'))) throw new Error(LEGACY_PROJECT_ERROR);
+      this.state = { version: 1, projectPromptsSeparated: true, agents: [], projects: [] };
       this.persist(this.state);
     }
   }

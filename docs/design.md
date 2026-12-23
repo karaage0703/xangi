@@ -165,7 +165,7 @@ flowchart LR
 - 添付アップロードは`XMLHttpRequest.upload`のprogress eventを使い、PC・スマートフォンともファイル名、複数選択時の順番、転送率を入力欄の直上へ表示する
 - workspace・upload済みファイルの配信は`Range` requestへ`206 Content-Range`で応答し、iPhone Safariを含むmedia elementのmetadata取得・seek・再生を可能にする。範囲外は`416`を返す
 - session詳細の一時的な読込失敗は安全なGET retry後に表示するが、後続の正常読込でその読込エラーだけを消す。より新しい送信・upload等の操作エラーは消さない
-- プロジェクトとエージェントは`DATA_DIR/project-catalog.json`へ一括保存し、sessionの`projectId`と`selectedAgentId`で関連付ける。旧定義はIDを保って移行する。作成時にdirectory・Git repositoryは作らない。共通指示と担当エージェントの指示を実行時に合成する。
+- プロジェクトとエージェントは`DATA_DIR/project-catalog.json`へ一括保存し、sessionの`projectId`と`selectedAgentId`で関連付ける。作成時にdirectory・Git repositoryは作らない。共通指示と担当エージェントの指示を実行時に合成する。
 - 設定画面とWeb Project画面は既存の絶対pathを中央registryへ追加し、未使用Workspaceの登録解除も行う。登録解除はdirectoryやfileを変更せず、default、エージェント・既存sessionからの参照、platform channel bindingがある場合は拒否する
 - `xangi service restart`と`xangi tool system_restart`は、再起動要求の前に新しいCLIが本番のWeb Project stateをread-only検証する。互換性のない状態を見つけた場合は再起動を中止し、stateファイルは変更しない
 - Web backendの解決優先順位はsession固有override（`/backend set`）→ 選択エージェントの設定 → runtime既定値。`/backend reset`はsession overrideだけを消す。Project移動でprovider backendが変わる場合は、provider session IDを再利用せず保存済みtranscriptを次turnへ先読みして文脈を保つ
@@ -838,7 +838,7 @@ command実行とGitHub token発行は接続元socketのloopback判定とOrigin�
 
 ```
 AI CLI（Claude Code等）
-  → xangi tool（正規CLI。xangi-cmdは互換shim）
+  → xangi tool
   → HTTP POST http://localhost:<port>/api/execute
   → tool-server（xangiプロセス内）
   → Discord REST API / スケジューラー / 設定
@@ -1152,7 +1152,7 @@ logs/sessions/
 ```
 bin/
 ├── xangi               # 正規CLI（session/service/tool。managed版は同梱Nodeを使用）
-└── xangi-cmd           # xangi toolへ中継する後方互換shim
+└── xangi-cmd           # xangi toolへの中継
 
 src/
 ├── index.ts            # エントリーポイント（起動シーケンス）
@@ -1228,7 +1228,7 @@ src/
 │   ├── terminal-session-cmd.ts # ターミナルセッション操作
 │   ├── xangi.ts        #   人間向けターミナルCLIエントリーポイント
 │   ├── tool-command.ts #   tool-server用共通dispatcher
-│   └── xangi-cmd.ts    #   後方互換エントリーポイント
+│   └── xangi-cmd.ts    #   xangi-cmdの起動処理
 ├── inter-instance-chat/ # インスタンス間チャット（認証付きHTTP / 通常session履歴）
 ├── local-llm/          # Local LLMアダプター
 │   ├── runner.ts       #   メインランナー（セッション管理・ツール実行ループ）
@@ -1362,7 +1362,11 @@ Discord/Slackでは `/agent list`、`/agent status`、`/agent set <ID>`、`/agen
 
 お気に入りのGETは登録済みmanifestの名前とUI定義を読み、全拡張の稼働確認を待たない。クライアントは同じタブのsessionStorageに30分の表示キャッシュを持ち、mount/focus時の再取得で更新する。取得失敗時は直前の項目を保持する。`/extensions/:id`は本体ナビゲーションと既存の認証付きプロキシを使うiframeを表示する。本体は拡張のボタンを削除せず、埋め込み表示のヒントを渡し、重複の表示は拡張側で選べる。本体の戻る/進むはiframeを含むブラウザ標準履歴を使い、子フレームの履歴を親のNavigation APIだけでは判定できないため、拡張表示中は操作可能にする。
 
-`ExtensionFavorites`は`DATA_DIR/extension-favorites.json`へ`id`と任意の`displayName`・`showInSidebar`を持つ順序付き配列をatomic renameで保存する。旧形式のID文字列配列も読み込み、次の更新時に新形式で保存する。`GET /api/extension-favorites`は登録済みmanifestから表示名と画面の登録有無を付与し、`POST`は同一Hostのmutation検査後に登録・解除・上下移動・表示名変更・`set-sidebar`による表示切替を行う。`showInSidebar`は真偽値のみ受け付け、省略時は表示する。非表示でもお気に入り一覧に残り、名前から開ける。表示名は80文字以内の1行とし、空欄で標準名に戻す。標準名は先頭の`xangi-`を省略する。アイコンはUI側の小さなSVGを共有し、未定義の拡張には共通アイコンを使う。配列全体の上書きをクライアントから受けず、操作ごとに最新ファイルを読み直す。追加対象は画面を持つインストール済み拡張だけとし、不在IDも解除可能。破損ファイルは空設定として上書きしない。端末間では本体の設定を共有し、画面のmount/focus時、同じ画面の変更通知時に再取得する。稼働状態や権限の変更は行わない。
+お気に入りは `DATA_DIR/extension-favorites.json` に順序付き配列として保存します。各項目は `id` と任意の `displayName`、`showInSidebar`（既定は `true`）を持ちます。
+
+- `GET /api/extension-favorites` は登録済みのマニフェストから表示名と画面の有無を補います。
+- 同じホストからの `POST` で追加・解除・並べ替え・改名・表示切り替えを行います。追加には画面を持つインストール済み拡張が必要です。削除済みの拡張も登録を解除できます。
+- 表示名は1行80文字以内です。操作ごとに最新のファイルを読み、更新後にファイルを一括で置き換えます。破損したファイルは上書きしません。
 
 
 ### 外部入力のAgent設定
@@ -1372,9 +1376,6 @@ Discord/Slackでは `/agent list`、`/agent status`、`/agent set <ID>`、`/agen
 詳しくは[Agentのコマンド案内](usage.md#agent-command-guidance)を参照してください。
 
 共通の操作案内には稼働中CLIの絶対パスと一覧・依頼・結果確認の手順を載せます。名簿を会話へ常時埋め込まず、必要なときに全件一覧を取得します。子へはそのAgent固有の指示と依頼文だけを渡し、親のプロジェクト指示や会話履歴は暗黙に継承しません。通常のプロジェクト内会話は共通指示と選択したAgentの指示を使います。
-
-「共通の参考資料」専用欄は廃止しました。資料の説明やURLは共通指示にまとめます。保存済みの旧欄の文章は、読み込み時に共通指示へ一度だけ移します。
-
 
 ### 編集通知を使うファイル観測
 
@@ -1397,7 +1398,7 @@ DocumentAttachmentsが検証済みファイルのコピー、形式判定、Libr
 
 通常のAgent依頼とTeamメンバー依頼では、本体が依頼先Agentの作業チャンネルとDiscord Botを解決します。専用Botから依頼する場合も、IPCで本体に同じ解決を依頼します。依頼元セッションの担当Agentに専用Discord Botがあれば、依頼文とスレッドをそのBotで作成します。現在のDiscord接続がそのAgentを担当する場合は、その接続を使います。依頼元専用のDiscord接続がなければ共通Botを使い、共通Botもなければ担当Botを使います。実行セッションと結果通知は依頼を受け付けたランタイムが維持し、返答するBotの接続IDとスレッドIDをAgent Runに保存します。本体は再起動時に保存済みの経路を復元し、投稿担当のBotと許可ユーザーを照合してから追加指示と操作を元の実行に中継します。既定Agentを指名した実行は本体のAI既定値を使います。シークレット会話の依頼は作業チャンネルに投稿しません。依頼文の投稿はBot間の自動応答の対象から外します。
 
-編成は `project-catalog.json`、チャンネルのAgentは `channel-agents.json` に保存します。`GET/POST /api/teams`、`PATCH/DELETE /api/teams/:id` に対応します。旧編成は呼び出し元方式へ移行し、報告先だけを外して登録Agentと担当文を保持します。冗長なデフォルト担当の頂点は削除します。旧会話スナップショットも再開時に変換します。旧partyコマンド・API別名はありません。 起動時に旧Team割当と重複Agent割当を `channel-assignments-before-single-agent.json` へ退避し解除します。重複のないAgent割当と登録Teamは保持します。
+編成は `project-catalog.json`、チャンネルのAgentは `channel-agents.json` に保存します。`GET/POST /api/teams`、`PATCH/DELETE /api/teams/:id` に対応します。
 
 
 ### 子Agentの経過確認と結果通知
@@ -1468,7 +1469,7 @@ status/doctorも予約中の所有元のhealthを再確認し、complete/failed�
 
 ### 配布版の設定読込
 
-`installer/managed-env.ts` は更新対象外の `config/runtime.env` をmode 0600で排他的に新規作成する。既存ファイルは上書きせず、旧形式の自動移行は行わない。`runtime-config.ts` は同ファイルを読み、内部setup/stateパスを固定してJSON設定を適用してから本体をimportする。本体のdotenv読込後にも同じJSONを再適用し、初期設定と追加設定の優先順位を統一する。`env-file.ts` は本体と設定保存のパス解決を共通化する。install・診断のhealth URLとCLIの既定URLは保存済みポートを利用する。
+`installer/managed-env.ts` は更新対象外の `config/runtime.env` をmode 0600で排他的に新規作成する。既存ファイルは上書きしない。`runtime-config.ts` は同ファイルを読み、内部setup/stateパスを固定してJSON設定を適用してから本体をimportする。本体のdotenv読込後にも同じJSONを再適用し、初期設定と追加設定の優先順位を統一する。`env-file.ts` は本体と設定保存のパス解決を共通化する。install・診断のhealth URLとCLIの既定URLは保存済みポートを利用する。
 
 checkout・Dockerでは専用`.env`のsetup/state指定（両方空なら共通設定を無効化）を尊重する。配布版の起動とCLIだけが選択済みのsetup/state・envファイル・installation kindを固定する。PM2起動は対象checkoutの明示setupペアを優先し、不完全なペアは停止する。共通setupと専用WORKSPACE_PATHが異なる場合や共通setupが無い場合は、呼出し元のsetupを引き継がない。
 

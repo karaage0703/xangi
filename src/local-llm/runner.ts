@@ -169,6 +169,13 @@ export function loadContextBudget(env: NodeJS.ProcessEnv = process.env): Context
   const imageEstimateTokens =
     Number.isSafeInteger(imageEstimateRaw) && imageEstimateRaw > 0 ? imageEstimateRaw : 2048;
 
+  const outputBudgetTokens = env.LOCAL_LLM_OUTPUT_BUDGET_TOKENS
+    ? parseInt(env.LOCAL_LLM_OUTPUT_BUDGET_TOKENS, 10)
+    : 4096;
+  const safetyMarginTokens = env.LOCAL_LLM_SAFETY_MARGIN_TOKENS
+    ? parseInt(env.LOCAL_LLM_SAFETY_MARGIN_TOKENS, 10)
+    : 1000;
+
   // 明示優先: LOCAL_LLM_CONTEXT_MAX_CHARS
   if (env.LOCAL_LLM_CONTEXT_MAX_CHARS) {
     const explicit = parseInt(env.LOCAL_LLM_CONTEXT_MAX_CHARS, 10);
@@ -184,6 +191,9 @@ export function loadContextBudget(env: NodeJS.ProcessEnv = process.env): Context
         compactionCooldownMs,
         imageEstimateTokens,
         source: 'explicit',
+        numCtx,
+        outputBudgetTokens,
+        safetyMarginTokens,
       };
     }
   }
@@ -192,13 +202,6 @@ export function loadContextBudget(env: NodeJS.ProcessEnv = process.env): Context
   const systemPromptBudgetTokens = env.LOCAL_LLM_SYSTEM_PROMPT_BUDGET_TOKENS
     ? parseInt(env.LOCAL_LLM_SYSTEM_PROMPT_BUDGET_TOKENS, 10)
     : 8000;
-  const outputBudgetTokens = env.LOCAL_LLM_OUTPUT_BUDGET_TOKENS
-    ? parseInt(env.LOCAL_LLM_OUTPUT_BUDGET_TOKENS, 10)
-    : 4096;
-  const safetyMarginTokens = env.LOCAL_LLM_SAFETY_MARGIN_TOKENS
-    ? parseInt(env.LOCAL_LLM_SAFETY_MARGIN_TOKENS, 10)
-    : 1000;
-
   const historyTokens = numCtx - systemPromptBudgetTokens - outputBudgetTokens - safetyMarginTokens;
   const minChars = 8000; // 最低保証
   const derivedChars = historyTokens > 0 ? historyTokens * CHARS_PER_TOKEN : minChars;
@@ -321,6 +324,32 @@ function trimToolResult(content: string, maxChars: number = MAX_TOOL_OUTPUT_CHAR
     `\n\n... [${content.length - headChars - tailChars} chars truncated] ...\n\n` +
     content.slice(-tailChars)
   );
+}
+
+/** Trim only retry copies, oldest first. Keep tool IDs and both ends of each source. */
+function makeAnswerRoom(
+  messages: LLMMessage[],
+  budget: ContextBudget,
+  inputTokens: number | undefined,
+  hint: LLMMessage,
+  attempt: number
+): LLMMessage[] {
+  // Without provider usage, aim to reclaim one answer budget. Token counts are estimates.
+  const available = inputTokens && budget.numCtx ? budget.numCtx - inputTokens : 0;
+  let needed =
+    (budget.outputBudgetTokens ?? 4096) +
+    (budget.safetyMarginTokens ?? 1000) +
+    (attempt === 0 ? estimateMessageTokens(hint) : 0) -
+    available;
+  const maxChars = attempt === 0 ? 1024 : 512;
+  return messages.map((message) => {
+    if (needed <= 0 || message.role !== 'tool' || message.content.length <= maxChars) {
+      return message;
+    }
+    const trimmed = { ...message, content: trimToolResult(message.content, maxChars) };
+    needed -= estimateMessageTokens(message) - estimateMessageTokens(trimmed);
+    return trimmed;
+  });
 }
 
 /** セッション（会話履歴） */
@@ -989,6 +1018,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
   readonly enableXangiCommands: boolean;
   /** Context budget（env から動的計算） */
   readonly contextBudget: ContextBudget;
+  private readonly requestMaxTokens: number;
   /** agentic iteration 上限。undefined はモデルが終了を選ぶまで継続 */
   readonly agentStepLimit: number | undefined;
   /** Similar-loop overrides resolved once; exact repetition protection is always enabled. */
@@ -1085,6 +1115,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
 
     // Context budget を env から計算（明示優先、未指定なら NUM_CTX から逆算）
     this.contextBudget = loadContextBudget(env);
+    this.requestMaxTokens = maxTokens;
     this.agentStepLimit = loadAgentStepLimit(env);
     this.toolLoopConfig = loadToolLoopConfig(env);
 
@@ -1934,6 +1965,89 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     session.messages.push(...imageResults);
   }
 
+  /** Bound the wire copy, including the active turn which checkpoint compaction cannot split. */
+  private prepareToolRequest(
+    messages: LLMMessage[],
+    options: LLMChatOptions
+  ): [LLMMessage[], LLMChatOptions] {
+    if (
+      this.provider !== 'local-llm' ||
+      (!options.tools?.length && !messages.some((m) => m.role === 'tool'))
+    )
+      return [messages, options];
+    const b = this.contextBudget;
+    const limit = (b.numCtx ?? 32768) - (b.safetyMarginTokens ?? 1000);
+    const maximum = options.maxTokens ?? this.requestMaxTokens;
+    const reserve = Math.min(maximum, b.outputBudgetTokens ?? 4096);
+    // Approximate template overhead and count non-ASCII text more conservatively than the history heuristic.
+    const tokens = (text: string) =>
+      Math.ceil((text.length + 2 * (text.match(/[^\p{ASCII}]/gu)?.length ?? 0)) / 3);
+    const cost = (m: LLMMessage) =>
+      tokens(m.content) +
+      tokens(JSON.stringify([m.toolCallId, m.toolCalls, m.reasoningDetails])) +
+      16 +
+      (m.images?.length ?? 0) * b.imageEstimateTokens;
+    let used =
+      tokens(options.systemPrompt ?? '') +
+      tokens(JSON.stringify(options.toolChoice === 'none' ? [] : (options.tools ?? []))) +
+      64 +
+      messages.reduce((sum, m) => sum + cost(m), 0);
+    let copy = messages;
+    for (const size of [1024, 256]) {
+      if (used + reserve <= limit) break;
+      copy = copy.map((m) => {
+        if (used + reserve <= limit || m.role !== 'tool' || m.content.length <= size) return m;
+        const short = { ...m, content: trimToolResult(m.content, size) };
+        used += cost(short) - cost(m);
+        return short;
+      });
+    }
+    if (used >= limit)
+      throw new Error('入力がローカルLLMの推定上限を超えました。添付や指示を短くしてください。');
+    return [copy, { ...options, maxTokens: Math.min(maximum, limit - used) }];
+  }
+
+  private async chatWithinBudget(
+    messages: LLMMessage[],
+    options: LLMChatOptions
+  ): Promise<LLMChatResponse> {
+    let request = this.prepareToolRequest(messages, options);
+    for (;;) {
+      options.signal?.throwIfAborted();
+      try {
+        return await this.llm.chat(...request);
+      } catch (error) {
+        if (
+          this.provider !== 'local-llm' ||
+          !(error instanceof Error) ||
+          !/exceed_context_size_error|context_length_exceeded|exceeds the available context|maximum context length/i.test(
+            error.message
+          ) ||
+          !messages.some((m) => m.role === 'tool')
+        )
+          throw error;
+        // Only retry if the next request is strictly smaller. Never replay a tool.
+        const size = [1024, 256].find((n) =>
+          request[0].some((m) => m.role === 'tool' && m.content.length > n)
+        );
+        if (!size) {
+          throw new Error(
+            '入力を短縮しても推論サーバーの上限を超えました。ツールの再実行を防ぐため停止しました。',
+            { cause: error }
+          );
+        }
+        request = [
+          request[0].map((m) =>
+            m.role === 'tool' && m.content.length > size
+              ? { ...m, content: trimToolResult(m.content, size) }
+              : m
+          ),
+          request[1],
+        ];
+      }
+    }
+  }
+
   /** Discard incomplete generations before recording or executing any tool call. */
   private async chatWithOutputRecovery(
     session: Session,
@@ -1941,9 +2055,18 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     channelId: string,
     logId: string
   ): Promise<LLMChatResponse> {
+    let messages = session.messages;
+    const hint: LLMMessage = {
+      role: 'runtime',
+      content:
+        'Previous output incomplete. No calls from it ran. Answer briefly if evidence suffices. Otherwise retry one small complete action with all required arguments (especially content/new_string). For edits write a small section, never a suffix of discarded output. Do not repeat completed actions.',
+    };
     for (let attempt = 0; ; attempt++) {
       options.signal?.throwIfAborted();
-      const response = await this.llm.chat(session.messages, options);
+      const response = await this.chatWithinBudget(
+        attempt === 0 ? messages : [...messages, hint],
+        options
+      );
       options.signal?.throwIfAborted();
       const missing = (response.toolCalls ?? []).flatMap((call) => {
         const schema = options.tools?.find((tool) => tool.name === call.name)?.parameters;
@@ -1959,6 +2082,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
         event: 'incomplete_generation',
         details: {
           finish_reason: response.finishReason,
+          input_tokens: response.usage?.inputTokens,
           output_tokens: response.usage?.outputTokens,
           missing_arguments: missing,
           retry: attempt,
@@ -1970,11 +2094,15 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
           'LLMの出力が途中で切れたか、ツールの必須引数が欠けています。2回の再生成でも回復せず停止しました。不完全な呼び出しは実行していません。'
         );
       }
-      session.messages.push({
-        role: 'runtime',
-        content:
-          'The previous generation was incomplete (output limit or missing required tool arguments). None of its tool calls were executed. Regenerate a smaller, complete action. For file changes, write a small section or make one small edit at a time, then continue with further calls. Include all required arguments, especially content/new_string. Do not resend the entire large file or append a suffix to the discarded generation. Reduce reasoning and output size. Continue the task using tools; do not just promise to finish later.',
-      });
+      if (response.finishReason === 'length') {
+        messages = makeAnswerRoom(
+          messages,
+          this.contextBudget,
+          response.usage?.inputTokens,
+          hint,
+          attempt
+        );
+      }
     }
   }
 
@@ -1995,7 +2123,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
     if (!toolsEnabled || llmTools.length === 0) {
       let response;
       try {
-        response = await this.llm.chat(session.messages, {
+        response = await this.chatWithinBudget(session.messages, {
           systemPrompt,
           signal: abortController.signal,
           onModel: (model) => this.pendingModels.get(channelId)?.add(model),
@@ -2094,7 +2222,7 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
       if (this.agentStepLimit !== undefined && toolRounds >= this.agentStepLimit) {
         console.warn(`[local-llm] Agent step limit reached (${this.agentStepLimit})`);
         session.messages.push({ role: 'runtime', content: STEP_LIMIT_PROMPT });
-        const summary = await this.llm.chat(session.messages, {
+        const summary = await this.chatWithinBudget(session.messages, {
           systemPrompt,
           tools: iterTools.length > 0 ? iterTools : undefined,
           toolChoice: 'none',
@@ -2339,15 +2467,17 @@ export class LocalLlmRunner extends EventEmitter implements AgentRunner {
       const driftBuffer = new StreamingDriftBuffer();
       let totalDroppedDuringStream = false;
       try {
-        for await (const chunk of this.llm.chatStream(session.messages, {
-          systemPrompt: finalSystemPrompt,
-          tools: finalIterTools.length > 0 ? finalIterTools : undefined,
-          toolChoice: 'none',
-          signal: abortController.signal,
-          onUsage: (usage) => this.addUsage(channelId, { usage }),
-          onModel: (model) => this.pendingModels.get(channelId)?.add(model),
-          reasoningEffort: options?.localLlmReasoningEffort,
-        })) {
+        for await (const chunk of this.llm.chatStream(
+          ...this.prepareToolRequest(session.messages, {
+            systemPrompt: finalSystemPrompt,
+            tools: finalIterTools.length > 0 ? finalIterTools : undefined,
+            toolChoice: 'none',
+            signal: abortController.signal,
+            onUsage: (usage) => this.addUsage(channelId, { usage }),
+            onModel: (model) => this.pendingModels.get(channelId)?.add(model),
+            reasoningEffort: options?.localLlmReasoningEffort,
+          })
+        )) {
           abortController.signal.throwIfAborted();
           const { release, dropped } = driftBuffer.feed(chunk);
           if (dropped) totalDroppedDuringStream = true;

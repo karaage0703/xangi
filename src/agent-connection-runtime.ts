@@ -255,7 +255,7 @@ export class AgentConnectionRuntimes {
         await writePrivateJsonFile(join(dataDir, 'project-catalog.json'), {
           ...raw,
           projects: [],
-          agents: [...catalog.agents(), catalog.defaultAgent()],
+          agents: [...catalog.agents(), { ...catalog.defaultAgent(), role: undefined }],
         });
         const workspaces = JSON.parse(await readFile(this.registry.registryPath, 'utf8'));
         await writePrivateJsonFile(join(dataDir, 'workspaces.json'), {

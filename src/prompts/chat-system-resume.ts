@@ -15,6 +15,3 @@ This session is continued with --resume. Previous conversation history is preser
 Read AGENTS.md and follow its instructions, including its references.
 See below for xangi-specific commands.`;
 }
-
-// 後方互換
-export const CHAT_SYSTEM_PROMPT_RESUME = buildChatSystemResume();

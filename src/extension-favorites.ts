@@ -63,8 +63,9 @@ export class ExtensionFavorites {
       throw new Error('お気に入り設定を読み込めません');
     const entries = value.map((item: unknown) => {
       if (typeof item === 'string') {
-        parseFavoriteAction({ id: item, action: 'add' });
-        return { id: item };
+        throw new Error(
+          'extension-favorites.json は旧形式です。各IDを {"id":"拡張ID"} に移行してください'
+        );
       }
       if (!item || typeof item !== 'object' || Array.isArray(item))
         throw new Error('お気に入り設定を読み込めません');

@@ -30,7 +30,7 @@ describe('extension favorites', () => {
   });
   it('retains corrupt settings instead of silently overwriting them', () => {
     const { path, store } = fixture();
-    for (const value of ['{broken', '{}', '["same","same"]', '["../bad"]']) {
+    for (const value of ['{broken', '{}', '[{"id":"same"},{"id":"same"}]', '[{"id":"../bad"}]']) {
       writeFileSync(path, value);
       expect(() => store.update('search', 'add')).toThrow();
       expect(readFileSync(path, 'utf8')).toBe(value);
@@ -38,7 +38,7 @@ describe('extension favorites', () => {
   });
   it('bounds the list and accepts removals at the limit', () => {
     const { path, store } = fixture();
-    writeFileSync(path, JSON.stringify(Array.from({ length: 100 }, (_, i) => `item-${i}`)));
+    writeFileSync(path, JSON.stringify(Array.from({ length: 100 }, (_, i) => ({ id: `item-${i}` }))));
     expect(() => store.update('overflow', 'add')).toThrow();
     expect(store.update('item-0', 'remove')).toHaveLength(99);
   });
@@ -48,9 +48,16 @@ describe('extension favorites', () => {
   });
 });
 
-it('migrates legacy favorites, preserves names while sorting, and resets names', () => {
+it.each(['["mail"]', '[{"id":"tasks"},"mail"]'])('rejects old favorites without rewriting %s', (raw) => {
   const { path, store } = fixture();
-  writeFileSync(path, JSON.stringify(['xangi-mail', 'xangi-tasks']));
+  writeFileSync(path, raw);
+  expect(() => store.update('search', 'add')).toThrow('旧形式');
+  expect(readFileSync(path, 'utf8')).toBe(raw);
+});
+
+it('preserves names while sorting, and resets names', () => {
+  const { path, store } = fixture();
+  writeFileSync(path, JSON.stringify([{ id: 'xangi-mail' }, { id: 'xangi-tasks' }]));
   store.update('xangi-mail', 'rename', '  メール  ');
   store.update('xangi-mail', 'down');
   const other = new ExtensionFavorites(path);
@@ -73,7 +80,7 @@ it.each([undefined, null, 1, 'x'.repeat(81), 'line\nbreak', 'tab\tname'])('rejec
 
 it('persists sidebar visibility independently of names, order and membership', () => {
   const { path, store } = fixture();
-  writeFileSync(path, JSON.stringify(['mail', { id: 'tasks', displayName: 'Tasks' }]));
+  writeFileSync(path, JSON.stringify([{ id: 'mail' }, { id: 'tasks', displayName: 'Tasks' }]));
   store.update('mail', 'set-sidebar', undefined, false);
   store.update('mail', 'rename', 'Mail');
   store.update('mail', 'down');

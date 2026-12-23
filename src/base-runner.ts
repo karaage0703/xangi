@@ -1,5 +1,4 @@
 import {
-  CHAT_SYSTEM_PROMPT_RESUME,
   CHAT_SYSTEM_PROMPT_PERSISTENT,
   buildXangiCommands,
   buildChatSystemResume,
@@ -22,7 +21,7 @@ export interface BaseRunnerOptions {
 }
 
 // プロンプトを再エクスポート（既存のimportを壊さないため）
-export { CHAT_SYSTEM_PROMPT_RESUME, CHAT_SYSTEM_PROMPT_PERSISTENT };
+export { CHAT_SYSTEM_PROMPT_PERSISTENT };
 
 /**
  * 完全なシステムプロンプトを生成（resume型ランナー用）
