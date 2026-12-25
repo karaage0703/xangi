@@ -897,6 +897,47 @@ describe('web-chat HTTP API', () => {
     }
   });
 
+  it('persists account display preferences and strips login emails from hidden responses', async () => {
+    const url = baseUrl + '/api/ai-accounts';
+    const post = (hideAccountEmails: unknown, origin = baseUrl) =>
+      fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: origin },
+        body: JSON.stringify({ hideAccountEmails }),
+      });
+    const bin = join(testDir, 'login-bin');
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, 'codex'),
+      `#!/bin/sh
+echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
+`,
+      { mode: 0o700 }
+    );
+    vi.stubEnv('PATH', bin);
+    vi.stubEnv('XANGI_BACKEND_EXECUTABLE', '');
+    vi.stubEnv('XANGI_ACCOUNTS', '[]');
+    vi.stubEnv('XANGI_CONNECTION_AGENT_ID', '');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'fixture');
+    try {
+      expect((await post(true, 'https://example.invalid')).status).toBe(403);
+      expect((await post('false')).status).toBe(400);
+      const shown = await fetch(url);
+      expect(shown.headers.get('cache-control')).toContain('no-store');
+      expect(await shown.text()).toContain('sample@example.invalid');
+      expect(await (await post(true)).json()).toEqual({ hidden: true });
+      clearSettingsCache();
+      initSettings(process.env.DATA_DIR!);
+      expect(await (await fetch(url + '?preferences')).json()).toEqual({ hidden: true });
+      const hidden = await (await fetch(url)).text();
+      expect(hidden).toContain('fingerprint');
+      expect(hidden).not.toContain('@');
+    } finally {
+      await post(false);
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('serves channel names for the settings selector while keeping IDs as values', async () => {
     const response = await fetch(`${baseUrl}/api/runtime-settings/channels?platform=discord`);
     const body = (await response.json()) as {
@@ -1025,6 +1066,24 @@ describe('web-chat HTTP API', () => {
     ]);
     const invalid = await fetch(`${baseUrl}/api/runtime-settings/configured-channels?platform=web`);
     expect(invalid.status).toBe(400);
+  });
+
+  it('lists accounts without exposing credentials and rejects cross-origin edits', async () => {
+    const endpoint = baseUrl + '/api/account-settings';
+    const response = await fetch(endpoint);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const { accounts } = await response.json();
+    expect(accounts).toContainEqual({ backend: 'codex', id: 'default', name: 'default' });
+    expect(accounts).toContainEqual({ backend: 'claude-code', id: 'default', name: 'default' });
+    expect(
+      (
+        await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: 'https://example.invalid' },
+          body: JSON.stringify({ action: 'rename', backend: 'codex', id: 'default', name: 'A' }),
+        })
+      ).status
+    ).toBe(403);
   });
 
   it('updates an allowlisted backend tool through a same-origin mutation', async () => {

@@ -289,7 +289,12 @@ export class AgentConnectionRuntimes {
       }
       this.children.add(child);
       if (this.options.instanceTool)
-        attachParentInstanceToolHandler(child, this.options.instanceTool, () => this.stopping);
+        attachParentInstanceToolHandler(
+          child,
+          this.options.instanceTool,
+          () => this.stopping,
+          connection.id
+        );
       attachParentRestartHandler(
         child,
         () => systemCmd('system_restart', {}),

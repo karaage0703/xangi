@@ -21,8 +21,12 @@ interface Snapshot {
 
 export function ConfiguredChannels({
   platform,
+  reload,
+  reloading,
   onSelect,
 }: {
+  reload: () => void;
+  reloading: boolean;
   platform: 'discord' | 'slack';
   onSelect: (channel: { id: string; name: string; group?: string }) => void;
 }) {
@@ -49,18 +53,23 @@ export function ConfiguredChannels({
   }
   return (
     <div className="settings-configured-channels">
-      <button
-        type="button"
-        className="secondary"
-        aria-expanded={open}
-        aria-controls="configured-channel-list"
-        onClick={() => {
-          setOpen(!open);
-          if (!open && !snapshot && !loading) void load();
-        }}
-      >
-        {open ? '個別設定の一覧を閉じる' : '個別設定のあるチャンネルを見る'}
-      </button>
+      <div className="channel-list-actions">
+        <button
+          type="button"
+          className="secondary"
+          aria-expanded={open}
+          aria-controls="configured-channel-list"
+          onClick={() => {
+            setOpen(!open);
+            if (!open && !snapshot && !loading) void load();
+          }}
+        >
+          {open ? '個別設定の一覧を閉じる' : '個別設定のあるチャンネルを見る'}
+        </button>
+        <button type="button" className="secondary" disabled={reloading} onClick={reload}>
+          {reloading ? '読み込み中…' : 'チャンネル一覧を再読み込み'}
+        </button>
+      </div>
       {open && (
         <div id="configured-channel-list" aria-busy={loading}>
           <div className="settings-channel-status">

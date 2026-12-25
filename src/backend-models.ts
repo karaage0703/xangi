@@ -108,7 +108,7 @@ function runCommand(command: string, args: string[], input?: string): Promise<Co
       stdout += chunk;
       // Codex app-server stays alive while stdin is open. Once the requested
       // response arrives, resolve and stop this short-lived discovery process.
-      if (input !== undefined && parseCodexModels(stdout).length > 0 && !settled) {
+      if (command === 'codex' && parseCodexModels(stdout).length > 0 && !settled) {
         clearTimeout(timer);
         settled = true;
         child.kill();
@@ -142,7 +142,9 @@ function runCommand(command: string, args: string[], input?: string): Promise<Co
       child.stdin?.on('error', () => {
         // Spawn/early-exit errors are reported by the child process handlers.
       });
-      child.stdin?.write(input);
+      // Claude finishes the one-shot control exchange at EOF. Codex needs an open stream.
+      if (command === 'claude') child.stdin?.end(input);
+      else child.stdin?.write(input);
     }
   });
 }
@@ -181,6 +183,94 @@ export function parseCodexModels(output: string): BackendModel[] {
     }
   }
   return [];
+}
+
+const CLAUDE_INIT_ID = 'xangi-models';
+
+// Claude may put the version only in the leading title of its description.
+// Keep the CLI selector separate and never append pricing or marketing text.
+function claudeDisplayName(name: unknown, description: unknown): string | undefined {
+  if (typeof name !== 'string') return undefined;
+  if (!name || typeof description !== 'string') return name;
+  const title = description.split('·', 1)[0].trim();
+  if (!title.startsWith(name + ' ')) return name;
+  const version = title.slice(name.length + 1);
+  return /^\d+(?:\.\d+)+$/.test(version) ? title : name;
+}
+
+function parseClaudeModels(output: string): BackendModel[] {
+  for (const line of output.split('\n')) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const reply = event?.response;
+    if (event?.type !== 'control_response' || reply?.request_id !== CLAUDE_INIT_ID) continue;
+    const entries = reply.response?.models;
+    if (reply.subtype !== 'success' || !Array.isArray(entries)) return [];
+    const models = new Map<string, BackendModel>();
+    for (const entry of entries) {
+      // value is the CLI selector. resolvedModel can drop context-window suffixes.
+      const id = typeof entry?.value === 'string' ? entry.value.trim() : '';
+      if (!id || models.has(id)) continue;
+      models.set(id, {
+        id,
+        isDefault: id === 'default',
+        displayName: claudeDisplayName(entry.displayName, entry.description),
+        description: typeof entry.description === 'string' ? entry.description : undefined,
+        supportedEfforts:
+          entry.supportsEffort === false
+            ? []
+            : Array.isArray(entry.supportedEffortLevels)
+              ? standardEfforts(entry.supportedEffortLevels)
+              : undefined,
+      });
+    }
+    return [...models.values()];
+  }
+  return [];
+}
+
+async function discoverClaudeModels(
+  runner: ModelDiscoveryCommandRunner
+): Promise<BackendModelDiscovery> {
+  const backend = 'claude-code';
+  const source = 'Claude Code CLI stream-json initialize';
+  const request = {
+    type: 'control_request',
+    request_id: CLAUDE_INIT_ID,
+    request: { subtype: 'initialize' },
+  };
+  try {
+    const { stdout } = await runner(
+      'claude',
+      [
+        '-p',
+        '--input-format',
+        'stream-json',
+        '--output-format',
+        'stream-json',
+        '--verbose',
+        '--no-session-persistence',
+        '--strict-mcp-config',
+        '--disable-slash-commands',
+      ],
+      JSON.stringify(request) + '\n'
+    );
+    const models = parseClaudeModels(stdout);
+    if (models.length) return { backend, source, status: 'available', models };
+  } catch {
+    // CLI diagnostics and initialization data can contain private account details.
+  }
+  return {
+    backend,
+    source,
+    status: 'unavailable',
+    models: [],
+    message: 'Claude Code CLIの初期化でモデル一覧を取得できませんでした',
+  };
 }
 
 export function parseCursorModels(output: string): BackendModel[] {
@@ -449,15 +539,7 @@ export async function discoverBackendModels(
   const runner = options.runner ?? runCommand;
   let antigravitySource = 'agy --output-format json models';
   try {
-    if (backend === 'claude-code') {
-      return {
-        backend,
-        source: 'Claude Code CLI',
-        status: 'unsupported',
-        models: [],
-        message: 'CLIに独立した機械可読モデル一覧コマンドがありません',
-      };
-    }
+    if (backend === 'claude-code') return discoverClaudeModels(runner);
     const extensionBackend = resolveExtensionAgentBackend(backend);
     if (extensionBackend) {
       return {

@@ -11,6 +11,7 @@ import type {
 } from './project-catalog.js';
 import type { WorkspaceEntry, WorkspaceRegistry } from './workspace-registry.js';
 import type { AgentRunner } from './agent-runner.js';
+import { currentAccountId } from './backend-accounts.js';
 import type { BackendResolver, ChannelOverride } from './backend-resolver.js';
 import {
   getActiveSessionId,
@@ -295,6 +296,7 @@ export function resolveAgentBackend(
   const sameBackend = backend === global.backend;
   return {
     ...resolver.resolve(undefined, { backend }),
+    account: currentAccountId(backend, agent.account),
     backend,
     model: agent.model || (sameBackend ? global.model : undefined),
     effort: agent.effort || (sameBackend && !agent.model ? global.effort : undefined),

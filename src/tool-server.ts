@@ -370,11 +370,43 @@ export function acceptsLocalToolRequest(req: import('node:http').IncomingMessage
   );
 }
 
-export const executeParentInstanceTool: InstanceToolHandler = async (command, flags) => {
+export const executeParentInstanceTool: InstanceToolHandler = async (
+  command,
+  flags,
+  connectionId
+) => {
   if (!isInstanceTool(command)) throw new ValidationError('Unknown instance command');
   return withPrivateDiagnostics(true, async () => {
     const filter = secretFilterFromEnv();
     try {
+      if (command === 'remote_worker') {
+        // Only trust the connection bound to the child process by the parent.
+        const allowed = new Set<string>();
+        for (const entry of (process.env.XANGI_REMOTE_WORKER_CONNECTIONS ?? '').split(',')) {
+          const parts = entry.trim().split(':');
+          if (connectionId && parts.length === 2 && parts[0] === connectionId && parts[1])
+            allowed.add(parts[1]);
+        }
+        const action = flags.action || 'list';
+        if (
+          !allowed.size ||
+          (action !== 'list' &&
+            (!['info', 'exec'].includes(action) || !allowed.has(flags.worker?.trim())))
+        )
+          throw new ValidationError('Remote worker action not allowed for this connection');
+        const result = await executeRemoteWorkerCommand(remoteWorkerGateway, flags);
+        if (action === 'list') {
+          const workers = JSON.parse(result) as { id: string }[];
+          return filter.redactForAI(
+            JSON.stringify(
+              workers.filter((w) => allowed.has(w.id)),
+              null,
+              2
+            )
+          );
+        }
+        return filter.redactForAI(result);
+      }
       return filter.redactForAI(await executeCommand(command, flags));
     } catch (error) {
       if (!(error instanceof Error)) throw new Error('Instance tool failed');

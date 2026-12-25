@@ -85,6 +85,43 @@ describe('Web slash command adapter', () => {
     rmSync(workdir, { recursive: true });
   });
 
+  it('offers Claude selectors once, retains default efforts and accepts a context suffix', async () => {
+    const modelDiscovery: BackendModelDiscovery = {
+      backend: 'claude-code',
+      source: 'test',
+      status: 'available',
+      models: [
+        { id: 'default', isDefault: true, supportedEfforts: ['low'] },
+        { id: 'custom[1m]', supportedEfforts: ['high'] },
+      ],
+    };
+    const ctx = {
+      workdir,
+      appSessionId: 'web-1',
+      resolver: resolver as unknown as BackendResolver,
+      selectedBackend: modelDiscovery.backend,
+      modelDiscovery,
+      discoverModels: async () => modelDiscovery,
+    };
+    const options = getWebCommandDefinitions(ctx)
+      .find((c) => c.name === 'backend')
+      ?.options?.find((o) => o.name === 'set')?.options;
+    expect(options?.find((o) => o.name === 'model')?.choices?.map((c) => c.value)).toEqual([
+      '--model=default',
+      '--model=custom[1m]',
+    ]);
+    expect(options?.find((o) => o.name === 'effort')?.choices?.map((c) => c.value)).toEqual([
+      '--effort=default',
+      '--effort=low',
+    ]);
+    await executeWebCommand('/backend set claude-code --model=custom[1m] --effort=high', ctx);
+    expect(resolver.override).toMatchObject({
+      backend: 'claude-code',
+      model: 'custom[1m]',
+      effort: 'high',
+    });
+  });
+
   it('supports quoted skill arguments and rejects names outside the loaded skill catalog', async () => {
     const skillDir = join(workdir, 'skills', 'demo');
     mkdirSync(skillDir, { recursive: true });

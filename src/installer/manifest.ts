@@ -185,7 +185,7 @@ function isEd25519Signature(value: string): boolean {
   return Buffer.from(value, 'base64').byteLength === 64;
 }
 
-function isSemVer(value: unknown): value is string {
+export function isSemVer(value: unknown): value is string {
   return typeof value === 'string' && SEMVER_PATTERN.test(value);
 }
 

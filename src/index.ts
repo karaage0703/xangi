@@ -530,6 +530,13 @@ async function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+
+  // Only the primary managed process can confirm the selected release finished startup.
+  if (!connectionWorker && process.env.XANGI_INSTALLATION_KIND === 'managed') {
+    void import('./installer/retention.js')
+      .then(({ cleanupManagedVersions }) => cleanupManagedVersions())
+      .catch((error) => console.warn('[xangi] Version cleanup unavailable', error));
+  }
 }
 
 main().catch((error) => {

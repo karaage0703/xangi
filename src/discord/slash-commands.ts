@@ -1,3 +1,11 @@
+import {
+  accountDisplay,
+  accountNames,
+  activeAccountId,
+  withAccount,
+  selectedAccount,
+  backendAccounts,
+} from '../backend-accounts.js';
 import { requestDedicatedAgentSettings } from '../agent-connection-settings.js';
 import { handleSecretConversationCommand } from '../secret-conversation-command.js';
 import { executeChatSettings } from '../chat-command-settings.js';
@@ -175,8 +183,10 @@ export function buildSlashCommands(
       if (option.type === 'subcommand')
         builder.addSubcommand((sub) => {
           sub.setName(option.name).setDescription(option.description);
-          for (const child of option.options ?? [])
+          for (const child of option.options ?? []) {
+            if (child.name === 'account' && !backendAccounts().length) continue;
             sub.addStringOption((string) => addString(string, child));
+          }
           return sub;
         });
       else builder.addStringOption((string) => addString(string, option));
@@ -224,11 +234,12 @@ export function createDiscordModelDiscoveryCache(
   discoverModels: typeof discoverBackendModels,
   ttlMs = DISCORD_MODEL_DISCOVERY_CACHE_TTL_MS
 ): typeof discoverBackendModels {
-  const cache = new Map<AgentBackend, DiscordModelDiscoveryCacheEntry>();
+  const cache = new Map<string, DiscordModelDiscoveryCacheEntry>();
 
   const refresh = (
     backend: AgentBackend,
-    entry: DiscordModelDiscoveryCacheEntry
+    entry: DiscordModelDiscoveryCacheEntry,
+    key: string
   ): Promise<BackendModelDiscovery> => {
     if (entry.refresh) return entry.refresh;
     entry.refresh = discoverModels(backend)
@@ -241,25 +252,26 @@ export function createDiscordModelDiscoveryCache(
       .catch((error) => {
         entry.refresh = undefined;
         if (entry.result) return entry.result;
-        cache.delete(backend);
+        cache.delete(key);
         throw error;
       });
     return entry.refresh;
   };
 
   return async (backend: AgentBackend) => {
-    let entry = cache.get(backend);
+    const key = backend + ':' + (activeAccountId() ?? 'default');
+    let entry = cache.get(key);
     if (!entry) {
       entry = { expiresAt: 0 };
-      cache.set(backend, entry);
-      return refresh(backend, entry);
+      cache.set(key, entry);
+      return refresh(backend, entry, key);
     }
     if (entry.result && entry.expiresAt > Date.now()) return entry.result;
     if (entry.result) {
-      void refresh(backend, entry);
+      void refresh(backend, entry, key);
       return entry.result;
     }
-    return refresh(backend, entry);
+    return refresh(backend, entry, key);
   };
 }
 
@@ -318,6 +330,14 @@ export async function getDiscordAutocompleteChoices(
   if (input.commandName !== 'backend' || !input.backend) return [];
   if (!resolver.isBackendSelectable(input.backend)) return [];
 
+  if (input.focusedName === 'account')
+    return filterAutocompleteChoices(
+      accountNames(input.backend).map((value) => ({
+        name: accountDisplay(input.backend!, value),
+        value,
+      })),
+      input.focusedValue
+    );
   if (input.focusedName === 'model') {
     const discovery = await discoverModels(input.backend);
     if (discovery.status !== 'available') return [];
@@ -378,6 +398,10 @@ async function handleAutocomplete(
   }
   const backend = interaction.options.getString('type') as AgentBackend | null;
   const model = interaction.options.getString('model') ?? undefined;
+  const channelId = resolveDiscordSettingsChannelId(
+    interaction.channelId,
+    interaction.channel ?? {}
+  );
   const choices = await getDiscordAutocompleteChoices(
     {
       commandName: interaction.commandName,
@@ -388,7 +412,16 @@ async function handleAutocomplete(
     },
     skills,
     resolver,
-    discoverModels
+    (b) =>
+      withAccount(
+        b,
+        selectedAccount(
+          b,
+          interaction.options.getString('account') ?? undefined,
+          channelAgent('discord', channelId) ?? resolver.getChannelOverride(channelId)
+        ),
+        () => discoverModels(b)
+      )
   );
   await interaction.respond(choices);
 }
@@ -1367,7 +1400,9 @@ export function createInteractionHandler(
       return;
     }
     if (interaction.commandName === 'backend') {
-      await interaction.deferReply();
+      await interaction.deferReply(
+        interaction.options.getSubcommand() === 'status' ? { flags: MessageFlags.Ephemeral } : {}
+      );
       try {
         const sub = interaction.options.getSubcommand();
         if (sub === 'models') {
@@ -1375,7 +1410,17 @@ export function createInteractionHandler(
             await executeModelsCommand(
               interaction.options.getString('type') || undefined,
               resolver,
-              discoverModels
+              (b) =>
+                withAccount(
+                  b,
+                  selectedAccount(
+                    b,
+                    undefined,
+                    channelAgent('discord', settingsChannelId) ??
+                      resolver.getChannelOverride(settingsChannelId)
+                  ),
+                  () => discoverModels(b)
+                )
             )
           );
           return;
@@ -1384,6 +1429,8 @@ export function createInteractionHandler(
           sub === 'set' ? (interaction.options.getString('type', true) as AgentBackend) : undefined;
         const modelValue =
           sub === 'set' ? (interaction.options.getString('model') ?? undefined) : undefined;
+        const account =
+          sub === 'set' ? (interaction.options.getString('account') ?? undefined) : undefined;
         const rawEffort = sub === 'set' ? interaction.options.getString('effort') : undefined;
         const scope = interaction.options.getString('scope') ?? 'channel';
         const effortValue =
@@ -1399,6 +1446,7 @@ export function createInteractionHandler(
             channelId: settingsChannelId,
             userId: interaction.user.id,
             backend: backendValue,
+            account,
             model: modelValue,
             effort: effortValue,
           });
@@ -1411,6 +1459,8 @@ export function createInteractionHandler(
             action: sub,
             backend: backendValue,
             model: modelValue,
+            account,
+            privateAccountReply: sub === 'status',
             effort: effortValue,
             scope,
             channelId: settingsChannelId,

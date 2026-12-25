@@ -1,3 +1,5 @@
+import { normalizeDiscordLinks } from './discord/masked-links.js';
+
 /**
  * Discord 等の文字数上限に合わせてテキストを分割するユーティリティ。
  *
@@ -132,10 +134,14 @@ export function splitDiscordMessage(
   maxLength: number,
   separator: string = '\n'
 ): string[] {
+  return splitFencedMessage(normalizeDiscordLinks(text), maxLength, separator);
+}
+
+export function splitFencedMessage(text: string, maxLength: number, separator = '\n'): string[] {
   return splitMessageInternal(text, maxLength, separator, true);
 }
 
 /** Markdown code fences stay balanced across Telegram message boundaries. */
 export function splitTelegramMarkdown(text: string, maxLength = 4096): string[] {
-  return splitMessageInternal(text, maxLength, '\n', true);
+  return splitFencedMessage(text, maxLength);
 }

@@ -1,3 +1,4 @@
+import { agentAccount } from './backend-accounts.js';
 import type { ChannelOverride } from './backend-resolver.js';
 import {
   normalizeTeam,
@@ -29,7 +30,14 @@ export interface SharedAgent extends WebProject {
 }
 export type DedicatedAgentSettings = Pick<
   SharedAgent,
-  'id' | 'backend' | 'model' | 'effort' | 'localLlmMode' | 'localLlmReasoningEffort' | 'workspaceId'
+  | 'id'
+  | 'backend'
+  | 'account'
+  | 'model'
+  | 'effort'
+  | 'localLlmMode'
+  | 'localLlmReasoningEffort'
+  | 'workspaceId'
 > & { channelSettingsRevision: string };
 export interface SharedProject extends WebProject {
   studioLegacyId?: string;
@@ -121,6 +129,7 @@ export class ProjectCatalog {
     const agent = this.state.agents.find((candidate) => candidate.id === settings.id);
     if (!agent) throw new WebProjectError('更新したエージェントが見つかりません', 404);
     agent.backend = settings.backend;
+    agent.account = settings.account;
     agent.model = settings.model;
     agent.effort = settings.effort;
     agent.localLlmMode = settings.localLlmMode;
@@ -142,14 +151,20 @@ export class ProjectCatalog {
     const settings = normalizeBackendSettings(
       merged as Parameters<typeof normalizeBackendSettings>[0]
     );
+    const account = agentAccount(settings.backend, input.account, previous);
     const agent: SharedAgent = {
       id,
       name: normalizeName(String(merged.name || '')),
       prompt: normalizePrompt([merged.role, merged.prompt].filter(Boolean).join('\n\n')),
       ...settings,
+      account,
       ...normalizeAgentOptions(merged),
       petEnabled: merged.petEnabled !== false,
-      channelSettingsRevision: channelSettingsRevision ?? previous?.channelSettingsRevision,
+      channelSettingsRevision:
+        channelSettingsRevision ??
+        (previous && previous.account !== account
+          ? randomUUID()
+          : previous?.channelSettingsRevision),
       createdAt: previous?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
@@ -285,6 +300,7 @@ export class ProjectCatalog {
       ...(project || agent!),
       team: agent?.team,
       backend: agent?.backend,
+      account: agent?.account,
       model: agent?.model,
       effort: agent?.effort,
       workspaceId: agent?.workspaceId || 'default',

@@ -1,3 +1,4 @@
+import { selectedAccount, withAccount } from './backend-accounts.js';
 import { channelAgent, saveChannelAgentSettings } from './agent-selection.js';
 import { DEFAULT_TEAM_AGENT_ID } from './teams.js';
 import type { AgentBackend, EffortLevel } from './config.js';
@@ -87,7 +88,11 @@ export async function selectModelForNextTurn(
   const agent = boundAgent();
   if (agent?.id === DEFAULT_TEAM_AGENT_ID)
     throw new ValidationError('デフォルト担当のAI設定は全体設定から変更してください');
-  const discovery = await discover(backend);
+  const discovery = await withAccount(
+    backend,
+    selectedAccount(backend, undefined, agent ?? resolver.getChannelOverride(channelId)),
+    () => discover(backend)
+  );
   if (discovery.status !== 'available') {
     throw new ValidationError(
       `models --use: ${backend} model discovery is ${discovery.status}: ${discovery.message ?? discovery.source}`

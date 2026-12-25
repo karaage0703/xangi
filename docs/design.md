@@ -350,7 +350,7 @@ BackendResolverの優先順位:
 1. `/backend set` で設定されたchannelOverrides（メモリ上、`.env`のCHANNEL_OVERRIDESに永続化。Discord スレッドでは親チャンネルIDで解決）
 2. `.env` のデフォルト（`AGENT_BACKEND`, `AGENT_MODEL`, `AGENT_EFFORT`）
 
-`backend-effort.ts`がbackendごとの対応effortを一元管理する。モデル取得結果に`supportedEfforts`がある場合は、backendと選択モデル（モデル未指定時は取得結果のデフォルトモデル）の積集合を候補表示と対話的な保存時検証に使う。Codexはapp-server、GitHub Copilotは公式SDK、OpenCodeは`models --verbose`のvariant metadata、GrokはCLI生成のmodel cacheを使う。Cursor / AntigravityはeffortがモデルIDに含まれる項目を検出し、別のeffortを重ねて表示・送信しない。`supportedEfforts: []`は明示的な非対応として扱い、backend既定値へfallbackしない。Claude Codeは機械可読なモデル一覧を持たないため、CLI全体の対応範囲を使う。`CHANNEL_OVERRIDES`読み込み時はbackend単位で非対応値を除外し、解決済みeffortは各runnerが実CLI引数へ変換する。
+`backend-effort.ts`がbackendごとの対応effortを一元管理する。モデル取得結果に`supportedEfforts`がある場合は、backendと選択モデル（モデル未指定時は取得結果のデフォルトモデル）の積集合を候補表示と対話的な保存時検証に使う。Codexはapp-server、GitHub Copilotは公式SDK、OpenCodeは`models --verbose`のvariant metadata、GrokはCLI生成のmodel cacheを使う。Cursor / AntigravityはeffortがモデルIDに含まれる項目を検出し、別のeffortを重ねて表示・送信しない。`supportedEfforts: []`は明示的な非対応として扱い、backend既定値へfallbackしない。Claude Codeは初期化応答の `supportedEffortLevels` を使い、`supportsEffort: false` のモデルにはeffortを表示しません。`CHANNEL_OVERRIDES`読み込み時はbackend単位で非対応値を除外し、解決済みeffortは各runnerが実CLI引数へ変換する。
 
 `scope:global`の変更はbackend・model・effortを1組として`.env`と`BackendResolver`へ保存し、既定runnerを差し替える。実行中turnが参照する旧runnerは完了まで保持し、新しいturnだけが更新後の設定を使う。backendまたはmodelを明示したchannel overrideはglobal effortを継承せず、そのchannelでeffortも明示した場合だけ適用する。
 
@@ -367,7 +367,7 @@ xangiがAI CLIに注入するシステムプロンプトを管理：
 - xangi操作の案内は `instance-cli.ts` で実行中の設置先から求めた、シェル引用済みの絶対CLIパスを使う。help・skillの短縮表記も同じCLIで実行するよう指示し、ログインシェルのPATHや別インスタンスのCLIに依存しない。 拡張更新・削除とTeamの個別案内も同じ値を使う。履歴表示・Local LLMの救済判定では、この引用済みCLIと完全一致する先頭部分だけを検査用に正規化する。実行文字列は変更せず、救済対象の読み取り操作制限とシェル構文の拒否を維持する。
 
 - **チャットプラットフォーム情報** — Discord/Slack経由の会話であることを伝える短い固定テキスト
-- **XANGI_COMMANDS** — 常駐promptには長時間処理・自己再起動・`MEDIA:`・platform固有IDなど、実行時に必要な契約だけを注入
+- **XANGI_COMMANDS** — 常駐promptには長時間処理・自己再起動・`MEDIA:`・platform固有IDなど、実行時に必要な契約だけを注入。実行ファイルの絶対パスは冒頭で一度指定し、委任の詳細は `agent --help` と `team --help` で確認する。
   - コマンドのusageは `xangi tool help <topic|command>` のmetadataを正本とし、必要な時だけ取得
   - ユーザー向けslash commandは各platformの `/help` とcommand metadataを正本にする
   - platform未指定時は固有ルールを注入せず、Discord / Slackの操作説明を混在させない

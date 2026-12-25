@@ -3,6 +3,7 @@ import { join, dirname } from 'path';
 import type { DiscordCompletionNotifyMode } from './config.js';
 
 export interface Settings {
+  hideAccountEmails?: boolean;
   replySuggestionsEnabled?: boolean;
   discordAutoReplyChannels?: Record<string, boolean>;
   slackAutoReplyChannels?: Record<string, boolean>;
@@ -111,6 +112,9 @@ export function loadSettings(): Settings {
     );
     const slackThreadModeChannels = normalizeSlackBooleanChannels(parsed.slackThreadModeChannels);
     cachedSettings = {
+      ...(typeof parsed.hideAccountEmails === 'boolean' && {
+        hideAccountEmails: parsed.hideAccountEmails,
+      }),
       ...(typeof parsed.replySuggestionsEnabled === 'boolean' && {
         replySuggestionsEnabled: parsed.replySuggestionsEnabled,
       }),

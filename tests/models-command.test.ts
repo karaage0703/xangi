@@ -14,6 +14,7 @@ function createResolver(allowedBackends: AgentBackend[] = ['codex', 'cursor']): 
     getSelectableBackends: () => allowedBackends,
     isBackendAllowed: (backend: AgentBackend) => allowedBackends.includes(backend),
     isBackendSelectable: (backend: AgentBackend) => allowedBackends.includes(backend),
+    getChannelOverride: () => undefined,
     setChannelOverride: vi.fn(),
   } as BackendResolver;
 }

@@ -172,6 +172,7 @@ export function CommandPalette({
   );
   const state = useCommandPalette(value, visibleCommands);
   const selectedBackend = value.match(/^\/backend\s+set\s+([^\s]+)/i)?.[1] || '';
+  const selectedAccount = value.match(/(?:^|\s)--account=([^\s]+)/i)?.[1] || '';
   const selectedModel = value.match(/(?:^|\s)--model=([^\s]+)/i)?.[1] || '';
 
   const runCommand = useCallback(async () => {
@@ -200,6 +201,7 @@ export function CommandPalette({
       if (projectId) params.set('projectId', projectId);
     } else {
       if (selectedBackend) params.set('backend', selectedBackend);
+      if (selectedAccount) params.set('account', selectedAccount);
       if (selectedModel) params.set('model', selectedModel);
     }
     requestJson<{ commands: CommandDefinition[] }>(`/api/web-commands?${params}`, {
@@ -213,7 +215,16 @@ export function CommandPalette({
           setError(cause instanceof Error ? cause.message : String(cause));
       });
     return () => controller.abort();
-  }, [agentId, open, projectId, selectedBackend, selectedModel, sessionId, skillsOnly]);
+  }, [
+    agentId,
+    open,
+    projectId,
+    selectedAccount,
+    selectedBackend,
+    selectedModel,
+    sessionId,
+    skillsOnly,
+  ]);
 
   useEffect(() => setActive(0), [state.title, value]);
   useEffect(() => {

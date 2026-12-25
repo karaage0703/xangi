@@ -74,6 +74,8 @@ Codex CLIは、プロセスの終了コードが0でも、`turn.completed`を受
 
 ### Discord / Slack
 
+Discordでは、リンクの表示名に絵文字があるとリンクとして表示されません。xangiは通常の返信や定期配信、`discord_send`・`discord_edit` で、たとえば `[📝 原稿](https://example.com)` を `📝 [原稿](https://example.com)` に直します。表示名が絵文字だけなら、その横にURLを表示します。コード例はそのまま残します。
+
 Discord・Slackで処理中に同じ会話へ追加投稿すると、「完了後に送信」だけが表示されます。投稿した本人が15分以内に「完了後に送信」を押すと、現在の処理が終わった後に、その投稿内容（添付を含む）を自動で処理します。複数件はボタンを押した順に1件ずつ実行し、予約するとボタンが「予約をキャンセル」に切り替わり、待機中は各投稿を個別に取り消せます。開始後の停止は処理メッセージの`Stop`を使ってください。ボタンを押す前に現在の処理が終わっていた場合は、押すと処理を開始します。
 
 予約はメモリ内だけに保持され、再起動で失効します。投稿時点の内容を使うため、編集後の内容を送りたい場合は予約をキャンセルして再投稿してください。処理エラー時の自動再試行はありません。
@@ -499,7 +501,9 @@ AIオンボーディングを置き換えるsetup用browser UIはありません
 
 checkout版の`./bin/xangi update`は、未commit変更、detached HEAD、upstreamなしを先に拒否し、`git pull --ff-only`、`npm ci`、`npm run build`を順に実行します。署名済みmanaged appのupdaterをcheckoutから明示的に呼ぶ場合は`./bin/xangi update --managed`を使います。
 
-managed版の`xangi update`は、署名・hash検証後にcurrentを切り替えて同期的に完了します。本体・workerを自動再起動せず、「反映には`xangi restart`が必要」と案内します。今すぐ再起動する場合はxangiに「再起動して」と依頼する案内も表示します。会話の案内は許可ではなく、その後の明示依頼を受けて対象を再起動します。既に同じ版なら変更なしと表示し、新たな更新があったとは案内しません。checkoutからのmanaged更新でも対象を間違えないよう、反映用のmanaged launcherの絶対pathも表示します。OS job・service/workerの状態確認・稼働中の本体health確認は要求しません。更新で旧processが参照する可能性のある過去版を自動削除しません。service起動・health確認と失敗時のrollbackは`xangi install`の専用activation経路に残します。
+managed版の`xangi update`は、署名・hash検証後にcurrentを切り替えて同期的に完了します。本体・workerを自動再起動せず、「反映には`xangi restart`が必要」と案内します。今すぐ再起動する場合はxangiに「再起動して」と依頼する案内も表示します。会話の案内は許可ではなく、その後の明示依頼を受けて対象を再起動します。既に同じ版なら変更なしと表示し、新たな更新があったとは案内しません。checkoutからのmanaged更新でも対象を間違えないよう、反映用のmanaged launcherの絶対pathも表示します。OS job・service/workerの状態確認・稼働中の本体health確認は要求しません。更新時点では旧プロセスが参照する可能性のある過去版を削除しません。service起動・health確認と失敗時のrollbackは`xangi install`の専用activation経路に残します。
+
+配布版では、本体の起動処理が完了し、内蔵ツールサーバーのヘルスチェックに成功すると、蓄積した過去版を自動整理します。現在版（`current`）、直前版（`previous`）、実行中のプロセスが使う版は残します。更新中や使用状況を確認できない場合は整理を見送ります。整理に失敗しても本体は動作を続け、次回起動時に再試行します。Git checkoutは対象外です。
 
 `xangi restart`はmanaged版の本体、または呼び出したcheckout自身のPM2 appと、ローカルに導入したworkerを対象にします。未導入・停止中のコンポーネントはskipして停止状態を保ち、他checkoutのapp、他マシン、外部サービスには触れません。managed workerのNode/CLIは`app/current`を使って起動設定を再生成するため、更新前の`versions/<version>`へ固定しません。再ペアリングは不要です。
 
@@ -803,9 +807,46 @@ Usage Hint を `status|set <backend> [--model <model>] [--effort <effort>] [--sc
 設定はチャンネルID単位で `CHANNEL_OVERRIDES` へ永続化され、同じチャンネル内のスレッドにも再起動なしで次のメッセージから反映されます。
 `scope:global`（Slackでは`--scope global`）は`AGENT_BACKEND` / `AGENT_MODEL` / `AGENT_EFFORT`と稼働中の既定ランナーを同時更新します。effortは選択モデルが対応する値だけ保存できます。実行中turnは旧ランナーで完了し、次のturnから全体へ反映されます。明示的なチャンネルoverrideは維持されます。
 
+**Codex・Claude Code のアカウントを使い分ける**
+
+Web の「設定」→「接続とAPIキー」→「AIアカウント」で、既定のログイン先も確認できます。
+
+1. 対象サービスの「確認」で識別値を表示します。「名前変更」で表示名を保存しても登録IDと既存のチャンネル設定は変わりません。
+2. 「アカウントを追加」で登録IDを入力します。表示されたコマンドを xangi と同じ OS ユーザーの端末で実行し、ログイン後に「確認」を押します。認証情報は Web に入力しません。
+3. Web の会話ではすぐに選択できます。Discord に初めて選択欄を出すときは本体を再起動します。
+
+追加したアカウントは「登録ID変更」で変更できます。ログイン先、表示名、既存の会話やチャンネル設定を引き継ぎます。変更前のIDは同じサービスの別アカウントには使えません。元のIDに戻すことはできます。既定の `default` は表示名のみ変更できます。
+
+Web からの保存には書き込み可能な `.env` が必要です。登録先は `XANGI_ACCOUNTS`、表示名は `XANGI_ACCOUNT_LABELS` に保存されます。専用ディレクトリは `~/.xangi-accounts/` 配下に作成されます。
+
+手動で登録する場合は、管理者がログイン先ごとに専用ディレクトリを作り、xangi を起動する OS ユーザーでログインします。以下は例です。Codex は各ディレクトリの `config.toml` で `cli_auth_credentials_store = "file"` を設定し、認証ファイルを本人だけが読めるようにしてください。`CLAUDE_CODE_BARE=true` でも追加できます。既定の Claude Code は API キー認証を維持します。追加アカウントは通常実行・常駐実行ともに専用の `CLAUDE_CONFIG_DIR` を使い、`--bare` と既定の `ANTHROPIC_API_KEY` は渡しません。
+
+SSH などのヘッドレス環境で Codex にログインするには、表示された URL をスマホや PC で開き、コードを入力します。必要に応じて ChatGPT のセキュリティ設定でデバイスコード認証を有効にしてください。同じ端末でブラウザを使う場合は、`CODEX_HOME` を変えずに `--device-auth` を省略できます。
+
+```sh
+CODEX_HOME=/srv/ai/codex-01 codex login --device-auth
+CLAUDE_CONFIG_DIR=/srv/ai/claude-01 claude auth login
+```
+
+インスタンスの `.env` に次の一行を追加し、起動時に読み込ませます。登録は最大24件。登録IDと表示名には文字・数字・ハイフン・アンダースコアを1〜32文字使えます。`default` は既定のログイン先を表す予約語です。
+
+```dotenv
+XANGI_ACCOUNTS=[{"backend":"codex","id":"A","home":"/srv/ai/codex-01"},{"backend":"claude-code","id":"A","home":"/srv/ai/claude-01"}]
+```
+
+- Discord では `/backend set type:codex account:A` を選択します。親チャンネルと配下のスレッドに適用されます。Web は会話ごとに `/backend set claude-code --account=A` を使います。全体設定とデフォルト担当ではアカウントを指定できません。
+- 個別のエージェントは「設定」→「エージェント」→「編集」→「使用するAI」で Codex または Claude Code を選び、「AIアカウント」を保存します。新しい会話に適用されます。専用Botは本体の再起動後に設定を読み込みます。
+- Discord の作業チャンネルで `/backend set type:codex account:A` を実行すると、担当エージェントの設定が更新されます。専用Botでも利用でき、次のターンから反映されます。既存の Project とシークレット会話は開始時の設定を維持します。
+- 同じバックエンドで名前を省略すると選択を維持します。`account:default` で既定に戻ります。バックエンドを変更するときは名前を指定し直してください。登録が消えた場合は実行を止めます。自動で別の契約に切り替わることはありません。
+- 「設定 → AIアカウント」で Codex と Claude Code の既定・登録済みのログイン先を確認できます。「ログイン先を再確認」でCLIの情報を読み直します。メールアドレスは既定でこの画面、Monitor の「AI利用量」、Discord の実行者限定の `/backend status` に表示されます。Web画面を共有する場合は「メールアドレスを非表示にする」をオンにすると、以降は識別値で表示します。既に届いた返信は変わりません。
+- チャンネル固有設定とエージェント編集の「作業チャンネル」で「チャンネル一覧を再読み込み」を押すと、新しい設定先を取得できます。再読み込みで紐付けは変更されません。
+- `/backend status` は登録名と、CLI が返すメールアドレスから作った識別値（メールアドレスを小文字化して計算した SHA-256 の先頭12桁）を表示します。取得できないときは「識別不可」と表示します。同一メールの組織・契約は区別できません。ログイン先を確認後、登録項目に `"fingerprint":"確認した12桁"` を加えると、実行前に照合し、不一致・取得失敗で停止します。未指定時はディレクトリを選ぶだけです。
+- Monitor の「AI利用量」で登録名ごとに使用量と残量を切り替えられます。「取得不可」は残量ゼロを意味しません。
+- アカウント名と利用量は共有画面に出ます。切替権限があるユーザーは登録先を選べます。CLI セッションの再開はアカウント別ですが、会話履歴・作業ファイル・ツール権限は共有され得ます。情報分離が必要な場合は実行環境を分けてください。
+
 Discord・Webでは`/backend models [type]`、Slackでは同じ`/backend models [type]`、Telegram・LINEでは`/models [backend]`でモデル一覧を取得します。引数を省略すると `ALLOWED_BACKENDS` に含まれる全バックエンド、指定するとそのバックエンドだけを表示します。閲覧専用で、現在のバックエンドやモデル設定は変更しません。
 
-モデル一覧は、各CLIが提供する公式の一覧取得機能から現在のアカウントで利用可能なモデルを動的取得します。Codexは`app-server model/list`、Cursorは`cursor-agent models`、Grokは`grok models`、OpenCodeは`opencode models`、AntigravityはAgy 1.1.12以降の`agy --output-format json models`を使用します。旧Agyが`--output-format`を明示的に拒否する場合は`agy models`へフォールバックし、タブ区切り形式と従来の1列形式を受理します。Local LLMはOllamaの`/api/tags`またはOpenAI互換の`/v1/models`を使用します。Claude CodeやGitHub Copilot CLIのように独立した機械可読の一覧取得コマンドがないバックエンドは「取得非対応」と表示し、モデル名をハードコードで補いません。
+モデル一覧は、各CLIが提供する公式の一覧取得機能から現在のアカウントで利用可能なモデルを動的取得します。Codexは`app-server model/list`、Cursorは`cursor-agent models`、Grokは`grok models`、OpenCodeは`opencode models`、AntigravityはAgy 1.1.12以降の`agy --output-format json models`を使用します。旧Agyが`--output-format`を明示的に拒否する場合は`agy models`へフォールバックし、タブ区切り形式と従来の1列形式を受理します。Local LLMはOllamaの`/api/tags`またはOpenAI互換の`/v1/models`を使用します。Claude Codeは会話を送信せずに `stream-json` の初期化応答からモデル候補を取得します。説明の先頭にモデル名とバージョンがある場合、Web・Discordの候補名にも表示します。たとえば `Opus 5.6 (opus)` の選択値は `opus` で、バージョンは固定されません。別の版はCLIが個別の候補として返した場合に選べます。取得に失敗した場合、固定のモデル名は補いません。
 
 Webのスラッシュコマンドパレットでは、`/backend set`でbackendを選ぶと同じ動的取得結果からmodel候補を表示し、modelを選ぶとその組み合わせで利用可能なeffort候補を表示します。Web Project設定のmodel / effort候補も同じ取得結果を使用します。
 
@@ -870,7 +911,7 @@ Web UIでは設定画面の「ワークスペース」から、xangi processが�
 
 #### effort オプション
 
-effort候補はbackendのCLI対応範囲と、取得できたモデル固有情報の積集合です。Codexはapp-serverの`supportedReasoningEfforts`、GitHub Copilotは公式SDKの同名metadata、OpenCodeは`models --verbose`のvariant一覧、GrokはCLI生成のmodel cacheを使って候補を絞ります。Cursor / AntigravityでモデルID自体に`low` / `medium` / `high` / `xhigh` / `max`等が含まれる場合は、その値だけを候補にし、同じeffortをCLI引数へ重ねません。Cursorの`auto`にはeffortを設定できません。Claude Codeは機械可読なモデル一覧を提供しないため、現行CLI全体の`low` / `medium` / `high` / `xhigh` / `max`を表示します。
+effort候補はbackendのCLI対応範囲と、取得できたモデル固有情報の積集合です。Codexはapp-serverの`supportedReasoningEfforts`、GitHub Copilotは公式SDKの同名metadata、OpenCodeは`models --verbose`のvariant一覧、GrokはCLI生成のmodel cacheを使って候補を絞ります。Cursor / AntigravityでモデルID自体に`low` / `medium` / `high` / `xhigh` / `max`等が含まれる場合は、その値だけを候補にし、同じeffortをCLI引数へ重ねません。Cursorの`auto`にはeffortを設定できません。Claude Codeは初期化応答の `supportedEffortLevels` を使い、`supportsEffort: false` のモデルにはeffortを表示しません。
 
 モデル固有情報を取得できない場合はbackend範囲へfallbackします。Codexは`low` / `medium` / `high` / `xhigh` / `max` / `ultra`、OpenCode / Cursorは`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`、GrokとGitHub Copilotは`low` / `medium` / `high` / `xhigh` / `max`、Antigravityは`low` / `medium` / `high`です。OpenCodeのvariant名はモデル・provider・利用者設定ごとに異なるため、verbose metadataが取得できたモデルでは実在する標準effort名だけを表示します。Local LLMの段階指定はCLI backendの`effort`とは別に`/llmeffort`で設定し、OpenAI互換APIのトップレベル`reasoning_effort`へ送ります。対応値は`none` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`で、接続先が値を実装している必要があります。`default`はチャンネル設定を削除し、`LOCAL_LLM_REASONING_EFFORT`またはprovider既定へ戻します。Claude Codeのpersistentモードでは切り替え時にセッションがリセットされます。
 
@@ -1050,7 +1091,7 @@ docker compose exec xangi claude
 
 Claude Code を Anthropic API key 課金で動かす場合は、`.env` に `ANTHROPIC_API_KEY` を設定します。
 この値は Claude Code 子プロセスにのみ渡され、通常の環境変数ホワイトリストには含めません。
-OAuth / keychain を使わず API key 認証に固定したい場合は `CLAUDE_CODE_BARE=true` を設定します。
+既定の Claude Code で OAuth / keychain を使わず API key 認証に固定したい場合は `CLAUDE_CODE_BARE=true` を設定します。
 API 呼び出しの上限額を付けたい場合は `CLAUDE_CODE_MAX_BUDGET_USD` を設定します。
 
 ```env
@@ -1716,7 +1757,7 @@ Webから送信した通常会話・Discord/Slack連携会話も、同じ初回A
 | `XANGI_EXTENSIONS_FILE`         | extension registryの絶対path（通常は自動決定）                                                                          | `${DATA_DIR}/extensions.json` |
 | `XANGI_EXTENSION_DEV_MANIFESTS` | `/extensions`に表示する信頼済みlocal manifestのJSON配列またはOS path区切りリスト                                        | 未設定                       |
 | `ANTHROPIC_API_KEY`             | Claude Code backend に渡す Anthropic API key（Claude Code利用時のみ）                                                   | -                            |
-| `CLAUDE_CODE_BARE`              | Claude Code に `--bare` を渡し、OAuth/keychain ではなく API key 認証に固定                                              | `false`                      |
+| `CLAUDE_CODE_BARE`              | 既定の Claude Code に `--bare` を渡し、OAuth/keychain ではなく API key 認証に固定                                              | `false`                      |
 | `COPILOT_PERMISSION_MODE`       | `SKIP_PERMISSIONS=false`時のCopilot tool範囲（`read-only` / `workspace-write`）                                         | `read-only`                  |
 | `COPILOT_MAX_AI_CREDITS`        | Copilot CLIへ渡す1 sessionのAI credit上限（任意、最小30）                                                               | -                            |
 | `CLAUDE_CODE_MAX_BUDGET_USD`    | Claude Code に `--max-budget-usd` を渡し、API呼び出しの上限額を設定                                                     | -                            |

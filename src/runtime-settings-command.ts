@@ -1,3 +1,5 @@
+import { accountStatus } from './account-identity.js';
+import { withAccount, selectedAccount } from './backend-accounts.js';
 import {
   changeChannelAgent,
   channelAgent,
@@ -49,6 +51,8 @@ export type RuntimeSettingName =
   | 'respondtobots';
 
 export interface RuntimeSettingsRequest {
+  privateAccountReply?: boolean;
+  account?: string;
   name?: string;
   action?: string;
   value?: string;
@@ -142,6 +146,8 @@ async function executeBackend(
   }
   const channelId = scope === 'channel' ? requireChannel(request) : undefined;
   const action = requireAction(request, ['status', 'set', 'reset']);
+  if (request.account !== undefined && (scope !== 'channel' || action !== 'set'))
+    throw new ValidationError('アカウントはチャンネルの set で指定してください');
   if (scope === 'global') {
     if (action === 'status') {
       const current = resolver.getDefault();
@@ -232,6 +238,7 @@ async function executeBackend(
     return [
       '現在のバックエンド設定',
       `- backend: ${getBackendDisplayName(resolved.backend)}`,
+      ...(await accountStatus(resolved.backend, resolved.account, request.privateAccountReply)),
       `- model (設定): ${resolved.model ?? 'default（バックエンドに委任）'}`,
       `- effort (設定): ${resolved.effort ?? 'default（バックエンドに委任）'}`,
       `- 直近の実行: ${formatModelExecution(execution, entry?.agent)}`,
@@ -256,6 +263,8 @@ async function executeBackend(
   }
 
   const backend = request.backend as AgentBackend | undefined;
+  if (request.account !== undefined && backend !== 'codex' && backend !== 'claude-code')
+    throw new ValidationError('このバックエンドではアカウントを指定できません');
   if (!backend || !resolver.isBackendSelectable(backend)) {
     const selectableBackends = resolver.getSelectableBackends();
     throw new ValidationError(
@@ -269,7 +278,18 @@ async function executeBackend(
     (request.model || request.effort || request.localLlmReasoningEffort) &&
     (discover || backend === 'openrouter')
   ) {
-    const discovery = await (discover ?? discoverBackendModels)(backend);
+    const discovery = await withAccount(
+      backend,
+      selectedAccount(
+        backend,
+        request.account,
+        agent ??
+          (backend === 'codex' || backend === 'claude-code'
+            ? resolver.getChannelOverride(channelId!)
+            : undefined)
+      ),
+      () => (discover ?? discoverBackendModels)(backend)
+    );
     if (
       request.model &&
       discovery.status === 'available' &&
@@ -332,6 +352,7 @@ async function executeBackend(
     ? (currentAgent ?? resolver.getChannelOverride(channelId!))
     : undefined;
   const settings: ChannelOverride = {
+    ...(request.account !== undefined ? { account: request.account } : {}),
     backend,
     model: request.model || undefined,
     effort,
@@ -355,6 +376,7 @@ async function executeBackend(
       ? `${agent.name} のバックエンド設定を保存しました。次のターンから適用されます。`
       : 'バックエンド設定を保存しました。新しいセッションを開始します。次のturnから適用されます。',
     `- backend: ${getBackendDisplayName(backend)}`,
+    ...(settings.account ? ['- account: ' + settings.account] : []),
     `- model: ${request.model ?? '(default)'}`,
     ...(effort ? [`- effort: ${effort}`] : []),
     `- channel: ${channelId}`,

@@ -276,14 +276,131 @@ describe('discoverBackendModels', () => {
       expect(runner).toHaveBeenCalledTimes(1);
     }
   );
-  it('does not hard-code Claude Code models when listing is unsupported', async () => {
-    const runner = vi.fn<ModelDiscoveryCommandRunner>();
+  it('uses a matching Claude version only for display, preserving selectors and effort', async () => {
+    const runner: ModelDiscoveryCommandRunner = async (_, __, input) => ({
+      stdout: JSON.stringify({
+        type: 'control_response',
+        response: {
+          request_id: JSON.parse(input!).request_id,
+          subtype: 'success',
+          response: {
+            models: [
+              {
+                value: 'opus',
+                displayName: 'Opus',
+                description: 'Opus 5.6 · For complex work',
+                supportedEffortLevels: ['high'],
+              },
+              { value: 'example[1m]', displayName: 'Example', description: 'Example 12.3.4' },
+              { value: 'old', displayName: 'Old 4.1', description: 'Old 4.1 · Details' },
+              { value: 'other', displayName: 'Other', description: 'Price 2.0 · Other 9.9' },
+              { value: 'basic', displayName: 'Basic', description: 'Basic 2.0x faster' },
+              { value: 'unlabelled', description: 'Private diagnostic' },
+            ],
+          },
+        },
+      }),
+      stderr: '',
+    });
     const result = await discoverBackendModels('claude-code', { runner });
-
-    expect(result.status).toBe('unsupported');
-    expect(result.models).toEqual([]);
-    expect(runner).not.toHaveBeenCalled();
+    expect(result.models.map(({ id, displayName }) => [id, displayName])).toEqual([
+      ['opus', 'Opus 5.6'],
+      ['example[1m]', 'Example 12.3.4'],
+      ['old', 'Old 4.1'],
+      ['other', 'Other'],
+      ['basic', 'Basic'],
+      ['unlabelled', undefined],
+    ]);
+    expect(formatBackendModels(result)).toContain('`opus` — Opus 5.6 [effort: high]');
   });
+
+  it('reads Claude CLI selection values and effort metadata without a prompt', async () => {
+    const runner = vi.fn<ModelDiscoveryCommandRunner>(async (_, __, input) => {
+      const request = JSON.parse(input!.trim());
+      expect(request).toMatchObject({
+        type: 'control_request',
+        request: { subtype: 'initialize' },
+      });
+      const reply = (request_id: string, models: unknown[]) =>
+        JSON.stringify({
+          type: 'control_response',
+          response: { request_id, subtype: 'success', response: { models } },
+        });
+      return {
+        stdout: [
+          'diagnostic',
+          reply('unrelated', [{ value: 'ignore' }]),
+          reply(request.request_id, [
+            { value: 'default', supportedEffortLevels: ['medium'] },
+            {
+              value: 'custom[1m]',
+              resolvedModel: 'custom',
+              displayName: 'Custom',
+              description: 'Long',
+              supportedEffortLevels: ['low', 'high', 'unknown'],
+            },
+            { value: 'small', supportsEffort: false },
+            { value: 'custom[1m]' },
+            null,
+            { value: '  ' },
+          ]),
+        ].join('\n'),
+        stderr: '',
+      };
+    });
+    const result = await discoverBackendModels('claude-code', { runner });
+    expect(runner).toHaveBeenCalledWith(
+      'claude',
+      expect.arrayContaining([
+        '--input-format',
+        'stream-json',
+        '--no-session-persistence',
+        '--strict-mcp-config',
+      ]),
+      expect.stringMatching(/\n$/)
+    );
+    expect(result.status).toBe('available');
+    expect(result.models).toMatchObject([
+      { id: 'default', isDefault: true, supportedEfforts: ['medium'] },
+      {
+        id: 'custom[1m]',
+        displayName: 'Custom',
+        description: 'Long',
+        supportedEfforts: ['low', 'high'],
+      },
+      { id: 'small', supportedEfforts: [] },
+    ]);
+  });
+
+  it.each(['bad JSON', 'missing models', 'CLI failed'])(
+    'reports Claude discovery failure without leaking diagnostics: %s',
+    async (reason) => {
+      const runner: ModelDiscoveryCommandRunner = async (_, __, input) => {
+        if (reason === 'CLI failed') throw new Error('private diagnostic');
+        return {
+          stdout:
+            reason === 'bad JSON'
+              ? 'private diagnostic'
+              : JSON.stringify({
+                  type: 'control_response',
+                  response: {
+                    request_id: JSON.parse(input!).request_id,
+                    subtype: 'success',
+                    response: {},
+                  },
+                }),
+          stderr: '',
+        };
+      };
+      const result = await discoverBackendModels('claude-code', { runner });
+      expect(result).toMatchObject({
+        status: 'unavailable',
+        models: [],
+        source: expect.stringContaining('Claude'),
+      });
+      expect(result.message).not.toContain('private diagnostic');
+    }
+  );
 
   it('reports that extension backends have no model list', async () => {
     await installExtensionBackendFixture();

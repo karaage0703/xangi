@@ -10,6 +10,7 @@ import {
 } from './ui.js';
 import { PermissionFlagsBits, type Client, type Message } from 'discord.js';
 import { registerWorkTransport, type WorkHistory, type WorkThread } from '../agent-work.js';
+import { normalizeDiscordLinks } from './masked-links.js';
 import { splitDiscordMessage } from '../message-split.js';
 import { DISCORD_SAFE_LENGTH } from '../constants.js';
 import {
@@ -91,7 +92,9 @@ export function registerDiscordAgentWork(
           throw new Error('依頼元Botに依頼先チャンネルでの投稿・公開スレッド作成権限がありません');
       }
       const starter = await channel.send({
-        content: needsThreadBody ? `${title}\n${WORK_REQUEST_THREAD_DETAILS}` : text,
+        content: needsThreadBody
+          ? `${title}\n${WORK_REQUEST_THREAD_DETAILS}`
+          : normalizeDiscordLinks(text),
         allowedMentions: { parse: [] },
       });
       const thread = await starter.startThread({
@@ -140,7 +143,7 @@ export function registerDiscordAgentWork(
       if (message) await message.edit({ components: [createProcessingButtons(timeout)] });
     },
     async progress(thread, text) {
-      const content = text.slice(-1800);
+      const content = normalizeDiscordLinks(text).slice(-1800);
       const message = progressMessages.get(thread.threadId);
       if (message) await message.edit({ content, allowedMentions: { parse: [] } });
       else {

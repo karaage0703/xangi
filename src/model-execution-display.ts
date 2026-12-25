@@ -28,7 +28,7 @@ export function formatModelExecution(
     !execution.observedModels.length &&
     execution.modelSelection === 'Auto'
   )
-    return `${execution.backend} / Auto（自動選択・内部モデル不明） / ${effort}`;
+    return `${execution.backend}${execution.account ? ' [' + execution.account + ']' : ''} / Auto（自動選択・内部モデル不明） / ${effort}`;
   const model =
     execution.effectiveModel || execution.observedModels.at(-1) || execution.configuredModel;
   const evidence =
@@ -50,5 +50,5 @@ export function formatModelExecution(
         hour12: false,
       });
   const details = [evidence, time].filter(Boolean).join('、');
-  return `${execution.backend} / ${model || '不明'} / ${effort}${details ? `（${details}）` : ''}${additional.length ? ` / 同turnで確認: ${additional.join(', ')}` : ''}`;
+  return `${execution.backend}${execution.account ? ' [' + execution.account + ']' : ''} / ${model || '不明'} / ${effort}${details ? `（${details}）` : ''}${additional.length ? ` / 同turnで確認: ${additional.join(', ')}` : ''}`;
 }

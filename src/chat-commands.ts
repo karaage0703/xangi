@@ -160,6 +160,12 @@ export const CHAT_COMMANDS: ChatCommandDefinition[] = [
             autocomplete: true,
           },
           { name: 'effort', description: 'effort', type: 'string', autocomplete: true },
+          {
+            name: 'account',
+            description: '登録済みアカウント（チャンネルまたは担当エージェント用）',
+            type: 'string',
+            autocomplete: true,
+          },
           scopeOption,
         ],
       },

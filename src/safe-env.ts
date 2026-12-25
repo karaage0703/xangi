@@ -1,3 +1,4 @@
+import { applyAccountEnv } from './backend-accounts.js';
 /**
  * AIエージェントに渡す環境変数のホワイトリスト
  * ここに記載された変数のみ CLI/exec プロセスに渡される
@@ -61,7 +62,7 @@ export function getSafeEnv(): NodeJS.ProcessEnv {
     env.PATH = `${XANGI_BIN_DIR}:${env.PATH}`;
   }
 
-  return env;
+  return applyAccountEnv(env);
 }
 
 // xangiのbin/ディレクトリを起動時に解決

@@ -89,8 +89,9 @@ it('routes management CRUD through the CLI and preserves the injected launcher u
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const address = server.address() as { port: number };
     const prompt = XANGI_COMMANDS_COMMON;
-    const command = prompt.match(/'[^']+' agent(?= list)/)?.[0];
-    expect(command).toBeTruthy();
+    const cli = prompt.match(/^Use (.+?) for every xangi command/)?.[1];
+    expect(cli).toBeTruthy();
+    const command = `${cli} agent`;
     const env = {
       ...process.env,
       XANGI_TOOL_SERVER: `http://127.0.0.1:${address.port}`,
@@ -101,6 +102,9 @@ it('routes management CRUD through the CLI and preserves the injected launcher u
       exec('/bin/bash', ['-lc', `export PATH='${shadow}':"$PATH"; ${line}`], { env });
     await expect(shell('xangi agent list')).rejects.toThrow('Unknown command: agent');
     // Keep a real launcher smoke test; the operation matrix uses the same CLI in-process.
+    expect(prompt).toContain('agent --help');
+    const help = (await shell(`${command} --help`)).stdout;
+    expect(help).toContain('xangi agent list');
     expect(
       JSON.parse((await shell(`${command} list`)).stdout).agents.map((a: { id: string }) => a.id)
     ).toEqual(['xangi:default', agent.id]);
@@ -180,10 +184,10 @@ it('routes management CRUD through the CLI and preserves the injected launcher u
     expect(await call('status', '--id', run.id)).toMatchObject({ result: 'CHILD_RESULT' });
     expect(await call('delete', created.agent.id)).toEqual({ ok: true });
     expect(catalog.agent(created.agent.id)).toBeUndefined();
-    expect(prompt).toContain(`${command} run`);
-    expect(prompt).toContain(`${command} status`);
-    expect(prompt).toContain('Results return to the original conversation on completion');
-    expect(prompt).toContain(`Use ${command} wait --id <RUN_ID> only for synchronous execution`);
+    expect(help).toContain('xangi agent run');
+    expect(help).toContain('xangi agent status');
+    expect(help).toContain('Results return to the original conversation');
+    expect(help).toContain('wait only for synchronous work');
     expect(catalog.execution(undefined, agent.id)!.prompt).not.toContain(command);
     const team = catalog.saveTeam({
       leadership: 'caller',
@@ -203,8 +207,9 @@ it('routes management CRUD through the CLI and preserves the injected launcher u
       '3'
     );
     expect(delegated.teamDelegation).toMatchObject({ teamIds: [team.id], maxMemberRuns: 3 });
-    const teamCommand = prompt.match(/'[^']+' team(?= list)/)?.[0];
-    expect(teamCommand).toBeTruthy();
+    expect(prompt).toContain('team --help');
+    const teamCommand = `${cli} team`;
+    expect((await shell(`${teamCommand} --help`)).stdout).toContain('xangi team list');
     const teamCall = async (...args: string[]) =>
       JSON.parse(await runCliInProcess(['team', ...args], env));
     const savedTeam = await teamCall(

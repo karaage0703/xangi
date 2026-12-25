@@ -1,4 +1,5 @@
 export interface ModelExecution {
+  account?: string;
   turnId: string;
   backend: string;
   configuredModel?: string;
@@ -33,7 +34,7 @@ export function modelExecutionLabel(
     !execution.observedModels.length &&
     execution.modelSelection === 'Auto'
   )
-    return `${execution.backend} / Auto（自動選択・内部モデル不明） / ${effort}`;
+    return `${execution.backend}${execution.account ? ' [' + execution.account + ']' : ''} / Auto（自動選択・内部モデル不明） / ${effort}`;
   const model =
     execution.effectiveModel || execution.observedModels.at(-1) || execution.configuredModel;
   const source =
@@ -43,7 +44,7 @@ export function modelExecutionLabel(
         ? '設定値・実行未確認'
         : '不明';
   const additional = execution.observedModels.filter((observed) => observed !== model);
-  return `${execution.backend} · ${model || 'モデル不明'}（${source}） / ${effort}${additional.length ? ` / 同turnで確認: ${additional.join(', ')}` : ''}`;
+  return `${execution.backend}${execution.account ? ' [' + execution.account + ']' : ''} · ${model || 'モデル不明'}（${source}） / ${effort}${additional.length ? ` / 同turnで確認: ${additional.join(', ')}` : ''}`;
 }
 
 export function executionStatusLabel(status: ModelExecution['status']): string {

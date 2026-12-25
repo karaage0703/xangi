@@ -334,3 +334,30 @@ it('updates the bound default Agent workspace without saving separate AI default
   )).rejects.toThrow('全体設定');
   expect(f.resolver.getDefault().backend).toBe('codex');
 });
+
+it('keeps the agent login separate from channel settings and handles renamed or missing accounts', async () => {
+  const f = await setup();
+  const profiles = [{ backend: 'codex', id: 'A', home: root }];
+  vi.stubEnv('XANGI_ACCOUNTS', JSON.stringify(profiles));
+  const request = { platform: 'discord', channelId: 'channel', name: 'backend', action: 'set', backend: 'codex' };
+  const deps = { ...f, agentRunner: f.runner };
+  await changeChannelAgent('discord', 'channel', f.agent.id);
+  await executeRuntimeSettingsCommand({ ...request, account: 'A' }, deps);
+  await executeRuntimeSettingsCommand({ ...request, model: 'model' }, deps);
+  expect(f.resolver.resolve('channel').account).toBe('A');
+  expect(f.resolver.getChannelOverride('channel')).toBeUndefined();
+  expect(new ProjectCatalog(root).execution(undefined, f.agent.id)?.account).toBe('A');
+  expect(() => f.catalog.saveAgent({ account: 'missing' }, f.agent.id)).toThrow();
+  expect(() => f.catalog.saveAgent({ backend: 'claude-code', account: 'A' }, f.agent.id)).toThrow();
+  vi.stubEnv('XANGI_ACCOUNTS', JSON.stringify([{ ...profiles[0], id: 'B', previousIds: ['A'] }]));
+  expect(f.resolver.resolve('channel').account).toBe('B');
+  const prior = f.catalog.agent(f.agent.id)!;
+  const updated = f.catalog.saveAgent({ account: null }, f.agent.id);
+  expect(updated.account).toBeUndefined();
+  expect(updated.channelSettingsRevision).not.toBe(prior.channelSettingsRevision);
+  await executeRuntimeSettingsCommand({ ...request, account: 'B' }, deps);
+  await executeRuntimeSettingsCommand({ ...request, account: 'default' }, deps);
+  expect(f.resolver.resolve('channel').account).toBeUndefined();
+  f.catalog.saveAgent({ account: 'B' }, f.agent.id);
+  expect(f.catalog.saveAgent({ backend: 'claude-code' }, f.agent.id).account).toBeUndefined();
+});

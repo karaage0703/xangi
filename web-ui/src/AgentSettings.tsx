@@ -8,7 +8,7 @@ import {
   useCatalogFormFocus,
 } from './CatalogControls';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { requestJson } from './api';
+import { getJsonWithTimeout, requestJson } from './api';
 import { jsonInit } from './chatPresentation';
 import { ConfirmDialog } from './ConfirmDialog';
 import { CatalogFilter } from './CatalogFilter';
@@ -22,6 +22,7 @@ interface Agent {
   name: string;
   prompt: string;
   backend?: string;
+  account?: string;
   model?: string;
   effort?: string;
   workspaceId?: string;
@@ -97,6 +98,8 @@ export function AgentSettings({
   const [editingAgentId, setEditingAgentId] = useState<string>();
   const [agentName, setAgentName] = useState('');
   const [agentPrompt, setAgentPrompt] = useState('');
+  const [agentAccount, setAgentAccount] = useState('');
+  const [accounts, setAccounts] = useState<{ backend: string; id: string; name: string }[]>([]);
   const [agentBackend, setAgentBackend] = useState('');
   const [agentModel, setAgentModel] = useState('');
   const [agentEffort, setAgentEffort] = useState('');
@@ -109,18 +112,27 @@ export function AgentSettings({
   const [loadingAgentModels, setLoadingAgentModels] = useState(false);
   const [savingAgent, setSavingAgent] = useState(false);
 
+  const [channelRevision, setChannelRevision] = useState(0);
+  const [loadingChannels, setLoadingChannels] = useState(false);
   const channelAgentId = agentFormOpen ? editingAgentId : undefined;
   useEffect(() => {
     let cancelled = false;
+    setLoadingChannels(true);
+    let remaining = 2;
+    setChannelTarget('');
     setChannels([]);
     setChannelNotice('');
     for (const platform of ['discord', 'slack']) {
       const query = new URLSearchParams({ platform });
       if (channelAgentId) query.set('agentId', channelAgentId);
-      void requestJson<{
+      void getJsonWithTimeout<{
         channels: Array<{ id: string; name: string; group?: string }>;
         message?: string;
-      }>(`/api/runtime-settings/channels?${query}`)
+      }>(
+        `/api/runtime-settings/channels?${query}`,
+        15000,
+        'チャンネル一覧の取得がタイムアウトしました'
+      )
         .then((r) => {
           if (cancelled) return;
           setChannels((previous) => [
@@ -132,12 +144,15 @@ export function AgentSettings({
         })
         .catch((e) => {
           if (!cancelled) setChannelNotice(String(e));
+        })
+        .finally(() => {
+          if (!cancelled && --remaining === 0) setLoadingChannels(false);
         });
     }
     return () => {
       cancelled = true;
     };
-  }, [channelAgentId]);
+  }, [channelAgentId, channelRevision]);
 
   useEffect(() => {
     void Promise.all([
@@ -147,6 +162,23 @@ export function AgentSettings({
       .catch((cause) => setNotice(cause instanceof Error ? cause.message : String(cause)))
       .finally(() => setLoading(false));
   }, []);
+  useEffect(() => {
+    if (!agentFormOpen) return;
+    let cancelled = false;
+    requestJson<{ accounts: typeof accounts }>('/api/account-settings')
+      .then((result) => {
+        if (!cancelled) setAccounts(result.accounts ?? []);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setAccounts([]);
+          setNotice('AIアカウント一覧を取得できませんでした');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [agentFormOpen]);
   useEffect(() => {
     if (!agentFormOpen || !agentBackend) {
       setAgentModelOptions([]);
@@ -159,7 +191,13 @@ export function AgentSettings({
     setLoadingAgentModels(true);
     setAgentModelOptions([]);
     setAgentModelStatus('');
-    requestJson<ModelDiscoveryResponse>(`/api/models?backend=${encodeURIComponent(agentBackend)}`)
+    requestJson<ModelDiscoveryResponse>(
+      '/api/models?' +
+        new URLSearchParams({
+          backend: agentBackend,
+          ...(agentAccount && { account: agentAccount }),
+        })
+    )
       .then((result) => {
         if (cancelled) return;
         setAgentModelOptions(result.models);
@@ -182,7 +220,7 @@ export function AgentSettings({
     return () => {
       cancelled = true;
     };
-  }, [agentBackend, agentFormOpen]);
+  }, [agentBackend, agentAccount, agentFormOpen]);
   function openNewAgentForm() {
     requestedAgentId.current = null;
     setNotice('');
@@ -190,6 +228,7 @@ export function AgentSettings({
     setAgentName('');
     setAgentPrompt('');
     setAgentBackend('');
+    setAgentAccount('');
     setAgentModel('');
     setAgentEffort('');
     setAgentWorkspaceId('default');
@@ -209,6 +248,7 @@ export function AgentSettings({
       setAgentPrompt(agent.prompt);
       const ai = agent.id === 'xangi:default' ? defaultAI?.value : agent;
       setAgentBackend(ai?.backend || '');
+      setAgentAccount(agent.account || '');
       setAgentModel(ai?.model || '');
       setAgentEffort(ai?.effort || '');
       setAgentWorkspaceId(agent.workspaceId || 'default');
@@ -280,6 +320,7 @@ export function AgentSettings({
         name: agentName.trim(),
         prompt: agentPrompt.trim(),
         backend: agentBackend || null,
+        account: agentAccount || null,
         model: agentBackend && agentModel ? agentModel : null,
         effort: agentBackend && agentEffort ? agentEffort : null,
         workspaceId: agentWorkspaceId,
@@ -378,7 +419,17 @@ export function AgentSettings({
             {editingAgentId && (
               <fieldset disabled={savingChannel || savingAgent}>
                 <legend>作業チャンネル</legend>
-                <p>現在の設定先: {channelLabel(currentBinding)}</p>
+                <div className="channel-list-actions">
+                  <p>現在の設定先: {channelLabel(currentBinding)}</p>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={loadingChannels}
+                    onClick={() => setChannelRevision((v) => v + 1)}
+                  >
+                    {loadingChannels ? '読み込み中…' : 'チャンネル一覧を再読み込み'}
+                  </button>
+                </div>
                 {currentBinding ? (
                   <>
                     <p>別のチャンネルに変更する場合は、先に解除してください。</p>
@@ -415,7 +466,7 @@ export function AgentSettings({
                     </label>
                     <button
                       type="button"
-                      disabled={!channelTarget}
+                      disabled={loadingChannels || !channelTarget}
                       onClick={() => void changeWorkChannel('set')}
                     >
                       チャンネルを設定
@@ -506,6 +557,7 @@ export function AgentSettings({
                     value={agentBackend}
                     onChange={(event) => {
                       setAgentBackend(event.target.value);
+                      setAgentAccount('');
                       setAgentModel('');
                       setAgentEffort('');
                       setAgentLlmMode('');
@@ -522,6 +574,38 @@ export function AgentSettings({
                     )}
                   </select>
                 </label>
+                {!editingDefault && ['codex', 'claude-code'].includes(agentBackend) && (
+                  <>
+                    <label>
+                      <span>AIアカウント</span>
+                      <select
+                        aria-label="AIアカウント"
+                        value={agentAccount}
+                        onChange={(event) => setAgentAccount(event.target.value)}
+                      >
+                        <option value="">既定のログイン先</option>
+                        {agentAccount &&
+                          !accounts.some(
+                            (a) => a.backend === agentBackend && a.id === agentAccount
+                          ) && (
+                            <option value={agentAccount}>
+                              {agentAccount}（登録を確認してください）
+                            </option>
+                          )}
+                        {accounts
+                          .filter((a) => a.backend === agentBackend && a.id !== 'default')
+                          .map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name === a.id ? a.id : a.name + ' (' + a.id + ')'}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                    <small>
+                      「接続とAPIキー」で追加したアカウントを選べます。専用Botには再起動後に反映されます。
+                    </small>
+                  </>
+                )}
                 {agentBackend === 'openrouter' && (
                   <small role="note">
                     モデルごとに別のエージェントを作れます。学習利用禁止・ZDRは既定ONです。起動設定で個別に変更でき、選んだ条件に合う提供先がなければ停止します。接続設定にAPIキーを保存してください。OpenRouter側のデータ利用・ログ保存はアカウント設定で管理します。

@@ -10,6 +10,13 @@ describe('xangi tool help', () => {
     expect(help).not.toContain('--action');
   });
 
+  it('Agentの非同期実行と結果確認をhelpから参照できる', () => {
+    const help = formatXangiCmdHelp('agent');
+    expect(help).toContain('Results return to the original conversation');
+    expect(help).toContain('wait only for synchronous work');
+    expect(help).toContain('Do not close before reviewing');
+  });
+
   it('コマンド名を重複させない', () => {
     const names = XANGI_CMD_HELP_ENTRIES.map((entry) => entry.name);
     expect(new Set(names).size).toBe(names.length);
