@@ -350,6 +350,19 @@ describe('AntigravityRunner', () => {
     );
   });
 
+  it('does not replay when only the final stream error contains a partial answer', async () => {
+    const observed = new AntigravityRunner({}).runStream('task', {}).catch((e) => e);
+    const proc = await waitForProcess();
+    const result = { status: 'ERROR', error: 'ETIMEDOUT', response: 'partial answer' };
+    proc.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'result', result }) + '\n'));
+    proc.stderr.emit(
+      'data',
+      Buffer.from('AGY_ERROR: {"short_error":"ETIMEDOUT","retryable":true}\n')
+    );
+    proc.emit('close', 3);
+    expect(shouldRetryScheduledError(await observed)).toBe(false);
+  });
+
   it.each([
     ['tool', true],
     ['tool', undefined],

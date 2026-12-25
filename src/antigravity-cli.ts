@@ -798,7 +798,11 @@ export class AntigravityRunner extends CliRunnerBase {
     let cachedStderrError: AntigravityStderrError | undefined;
     const streamFailure = (error: Error, diagnostic?: AntigravityStderrError) => {
       if (diagnostic) this.attachDiagnostic(error, diagnostic);
-      if (sawTool || fullText) preventScheduledReplay(error);
+      // Agy may include partial output only in the final ERROR result.
+      const response = finalResponse?.response;
+      if (sawTool || fullText || (typeof response === 'string' && response.trim())) {
+        preventScheduledReplay(error);
+      }
       return error;
     };
     const getStderrError = (stderr: string): AntigravityStderrError | undefined => {
