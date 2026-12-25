@@ -97,6 +97,7 @@ export interface SessionEntry {
   skipHistoryPrefetch?: boolean;
   title: string;
   providerTitle?: string;
+  providerModel?: string;
   platform: string; // 'discord' | 'slack' | 'web'
   contextKey: string; // channelId or 'web-chat'
   scope: SessionScope;
@@ -598,6 +599,12 @@ export function setProviderSessionId(
 ): void {
   const entry = data.sessions[appSessionId];
   if (!entry) return;
+  if (
+    entry.agent?.providerSessionId !== providerSessionId ||
+    (backend && backend !== entry.agent?.backend)
+  ) {
+    delete entry.providerModel;
+  }
   entry.agent = {
     backend: backend || entry.agent?.backend || 'claude-code',
     model: backend ? model : (model ?? entry.agent?.model),
@@ -618,6 +625,7 @@ export function setProviderSessionMode(
   const entry = data.sessions[appSessionId];
   if (!entry) return;
   if (entry.agent?.backend === backend && entry.agent.sessionMode === sessionMode) return;
+  if (entry.agent?.backend !== backend) delete entry.providerModel;
   entry.agent = {
     ...entry.agent,
     backend,
@@ -863,16 +871,20 @@ function findLatestSessionByProviderSession(
   }, undefined);
 }
 
-export function updateSessionProviderTitle(
+export function updateSessionProviderMetadata(
   backend: string,
   providerSessionId: string,
-  title: unknown
+  title: unknown,
+  providerModel?: string
 ): boolean {
-  if (typeof title !== 'string') return false;
-  const sanitized = truncateSessionTitle(title.trim());
+  const sanitized = typeof title === 'string' ? truncateSessionTitle(title.trim()) : undefined;
   const entry = findLatestSessionByProviderSession(backend, providerSessionId);
-  if (!entry || !sanitized || entry.providerTitle === sanitized) return false;
-  entry.providerTitle = sanitized;
+  if (!entry) return false;
+  const nextTitle = sanitized || entry.providerTitle;
+  const nextModel = providerModel === undefined ? entry.providerModel : providerModel || undefined;
+  if (entry.providerTitle === nextTitle && entry.providerModel === nextModel) return false;
+  entry.providerTitle = nextTitle;
+  entry.providerModel = nextModel;
   saveSessionsToFile();
   notifySessionChanges();
   return true;

@@ -1409,6 +1409,12 @@ ${delegatedTeam.prompt}`
         processingTime,
         estimatedCost: s.estimatedCost,
         providerTitle: s.providerTitle,
+        providerModel:
+          s.agent?.backend === 'antigravity' &&
+          !execution?.effectiveModel &&
+          !execution?.observedModels?.length
+            ? s.providerModel
+            : undefined,
         progressCard: s.progressCard,
       };
     });

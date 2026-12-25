@@ -995,6 +995,24 @@ describe('usage monitor parsers', () => {
     expect(parse({ input_tokens: 0 }, 0)?.usedTokens).toBe(0);
   });
 
+  it('stores the Agy statusline model separately from execution evidence', () => {
+    const parsed = parseAntigravityStatus({
+      conversation_id: 'model-conversation',
+      model: { id: 'gemini-4-neon-high', display_name: 'Gemini 4 Neon (High)' },
+    });
+    expect(parsed.providerModel).toBe('Gemini 4 Neon (High) · gemini-4-neon-high');
+    expect(
+      parseAntigravityStatus({ model: { id: 'Auto', display_name: 'Auto' } }).providerModel
+    ).toBeUndefined();
+    expect(
+      parseAntigravityStatus({ model: { id: 'bad\nvalue', display_name: {} } }).providerModel
+    ).toBeUndefined();
+    expect(
+      parseAntigravityStatus({ model: { id: 'Old label', display_name: 'Old label' } })
+        .providerModel
+    ).toBe('Old label');
+  });
+
   it('updates Agy session context even when live account usage succeeds', async () => {
     resetAntigravityUsageState();
     const dir = await mkdtemp(join(tmpdir(), 'xangi-agy-live-'));
@@ -1008,6 +1026,7 @@ describe('usage monitor parsers', () => {
         join(dir, 'antigravity-status.json'),
         JSON.stringify({
           conversation_id: 'live-id',
+          model: { id: 'gemini-4-neon-high' },
           cost: 0.5,
           context_window: { context_window_size: 1000, used_percentage: 50 },
         })
@@ -1023,6 +1042,7 @@ describe('usage monitor parsers', () => {
         })
       );
       expect(result.sourceType).toBe('live');
+      expect(getSessionEntry(id)?.providerModel).toBe('gemini-4-neon-high');
       expect(getSessionEntry(id)?.contextUsage).toMatchObject({
         providerPercent: 50,
         contextWindow: 1000,
@@ -1034,6 +1054,16 @@ describe('usage monitor parsers', () => {
           estimatedCost: 0.5,
         })
       ).toEqual({ contextUpdated: false, costUpdated: false });
+      applyAntigravitySessionUsage(
+        parseAntigravityStatus({ conversation_id: 'live-id', model: { id: 'Auto' } })
+      );
+      expect(getSessionEntry(id)?.providerModel).toBeUndefined();
+      applyAntigravitySessionUsage(
+        parseAntigravityStatus({ conversation_id: 'live-id', model: { id: 'gemini-4-neon-high' } })
+      );
+      expect(getSessionEntry(id)?.providerModel).toBe('gemini-4-neon-high');
+      setProviderSessionId(id, 'next-id', 'antigravity');
+      expect(getSessionEntry(id)?.providerModel).toBeUndefined();
     } finally {
       clearSessions();
       vi.unstubAllEnvs();

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { Scheduler, type Schedule } from '../src/scheduler.js';
-import { AntigravityTurnError, NonRetryableError } from '../src/errors.js';
+import { AntigravityTurnError, NonRetryableError, preventScheduledReplay } from '../src/errors.js';
 
 function makeScheduler(): Scheduler {
   const dir = mkdtempSync(join(tmpdir(), 'xangi-sched-test-'));
@@ -78,6 +78,16 @@ describe('Scheduler 再発火ガード', () => {
 });
 
 describe('Scheduler transient リトライ', () => {
+  it('does not replay a network failure marked unsafe by the runner', async () => {
+    const scheduler = makeScheduler();
+    const failure = new Error('ETIMEDOUT');
+    preventScheduledReplay(failure);
+    const runner = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce('ok');
+    scheduler.registerAgentRunner('discord', runner);
+    await (scheduler as unknown as ExecutableScheduler).executeJob(makeSchedule('agyRetry'));
+    expect(runner).toHaveBeenCalledOnce();
+  });
+
   it.each(['error', 'interrupted'] as const)(
     'does not retry a structured Agy %s even with network-like diagnostics',
     async (reason) => {

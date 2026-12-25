@@ -1944,7 +1944,7 @@ Google AI StudioのAPIキーで利用するには、xangiの `.env` または「
 
 セットアップと `xangi rescue` でも保存済みキーを読み込み、同じ認証指定を使います。CLIでも `.env` の値を優先し、明示した空欄で保存済みキーを無効にできます。
 
-APIで使うモデルを指定する場合は、`.env` に `ANTIGRAVITY_API_MODEL=gemini-3.5-flash-lite` のようにGemini APIのモデルIDを設定します。キーが有効な場合だけ、そのモデルをAgyへセッション限定で登録し、通常応答・ストリーミング・setup／rescueの既定として明示指定します。会話で選択したモデルがある場合はそちらを優先します。Agyの共有設定ファイルや起動アダプターは不要です。未指定時は従来のAgyモデル選択を維持します。
+APIで使うモデルを指定する場合は、`.env` に `ANTIGRAVITY_API_MODEL=gemini-3.5-flash-lite` のようにGemini APIのモデルIDを設定します。キーが有効な場合だけ、そのモデルをAgyへセッション限定で登録し、通常応答・ストリーミング・setup／rescueの既定として明示指定します。会話で選択したモデルがある場合はそちらを優先します。Agyの共有設定ファイルや起動アダプターは不要です。未指定時は従来のAgyモデル選択を維持します。Agy 1.6.2以降、Gemini APIキー利用時の既定モデルは推奨順位が最上位のGeminiモデルです。推奨モデルの変更による動作や料金の変化を避けたい場合は、利用できるモデルIDを明示してください。
 
 モデル一覧にも指定モデルを含め、Discordでは既定モデルを25件の候補上限より先に表示します。他のモデルも名前の一部を入力して絞り込めます。無料キーで全モデルが使えるわけではありません。モデル別の[料金](https://aistudio.google.com/docs/pricing)とプロジェクトの利用上限を確認してください。無料枠が0のモデルは、キーを登録しても利用できません。
 
@@ -1956,7 +1956,7 @@ Agy 1.5.7以降は、実行モードが未保存の場合、対応アカウン�
 
 `/models antigravity` で「モデルIDで指定」と表示された場合は、一覧にあるモデルIDを選び、effortは未指定にしてください。Agy 1.6.0で確認した例は Gemini 4 Neon（`gemini-4-neon-xhigh`）と Hydrogen（`gemini-4-hydrogen-xhigh`）です。Low・Medium・Highも、対応するモデルID（例：`gemini-4-neon-high`）を選び、effortを未指定にすれば、その強度で実行できます。`agy --help` にある `none` / `xhigh` / `max` が全モデルで使えるとは限らないため、xangiのAntigravity向け独立effort設定は `low` / `medium` / `high` に限定しています。
 
-[Agy 1.6.0](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.0)以降、xangiが `-p` で開始した会話は、対話形式で再開するまでRemote Controlの会話一覧・通知・会話検索に既定で出ません。ローカルの `agy agentview` で確認できます。xangiは引き続き会話IDを指定して再開します。
+[Agy 1.6.4](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4)では、非対話セッションを `/resume` と `agy agentview` に表示するかを「Show Headless Sessions」（`showHeadlessSessions`、既定はオン）で選べます。オフでもID指定で再開できます。1.6.4以降に開始した非対話セッションは、対話CLIまたはACPでメッセージを送るまで、会話検索・ACPの `session/list`・Remote Controlの一覧と通知には出ません。xangiはID指定で再開するため設定変更は不要です。
 
 1.6.0の共有サーバー（`--server`）はローカルの対話セッション専用で、`-p` との併用は拒否されます。xangiのためにサーバーを起動したり、共有設定を変更したりする必要はありません。macOS / Linuxでは次の任意テストで、明示指定の拒否と、共有設定 `off` / `attach` / `auto-start` でのJSON・stream-json出力後のサーバー状態を確認できます。一時HOMEとダミーキーで組み込みの `/config` を使い、モデルには依頼しません。
 
@@ -1989,7 +1989,7 @@ ChatとMonitorの会話別コンテキスト表示では、statuslineの `curren
 
 Chatのバーは先頭の割合と同じ基準です。トークン数がある場合はモデル容量に対する割合、ない場合は[Agyの報告値](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30)を示します。
 
-statuslineの`conversation_title`は、`conversation_id`が一致する最新のAntigravityセッションへ補助情報として保存し、Monitor詳細の「AI側の会話名」に表示します。xangiのタイトルは上書きしません。反映は利用量取得時に行い、既存のstatusline設定をそのまま使用できます。
+statuslineの`conversation_title`は、`conversation_id`が一致する最新のAntigravityセッションへ補助情報として保存し、Monitor詳細の「AI側の会話名」に表示します。xangiのタイトルは上書きしません。反映は利用量取得時に行い、既存のstatusline設定をそのまま使用できます。実行モデルの記録がないときは、statuslineの `model.display_name` と `model.id` を「Agyの報告モデル」として補足します。1.6.4以降はIDと表示名が異なる場合があります。Autoで実際に使われたモデルを保証するものではなく、実行履歴は上書きしません。
 
 Monitorは、Agy 1.5.22以降の `agy usage --output-format json` で会話を開始せずに利用量を取得します。旧版が `usage` サブコマンドを未対応として拒否した場合だけ、`agy --print /usage --output-format json` を使います。取得できなければstatuslineの保存値へフォールバックします。いずれも表示名ではなく枠IDで「Gemini共通枠」「Gemini 4 Argon」「Claude・GPT共通枠」を識別します。Agy 1.4.0の実出力で確認したArgonの `gemini-argon-wtu-weekly` は「専用枠」として週次使用率とリセット日時を表示し、5時間枠は補いません。公式説明ではProのArgonは別枠、Ultraでは大きなGemini枠に含まれます。プラン名から枠を推定せず、公式データに返った枠だけを表示します。未知の枠も消さずに残します。
 
@@ -2024,7 +2024,9 @@ XANGI_TEST_AGY_LIVE=true npx vitest run tests/antigravity-workspace.integration.
 
 Agy が成功終了しても stdout が空の場合、stderr に出力された timeout・quota・認証などの詳細をエラーとして表示します。
 
-Agy 1.2.6以降は、stderrに構造化された `AGY_ERROR: { ... }` を出力して終了コード3で終了する場合があります。stdoutに利用可能なエラーがないときは、検証済みの `short_error` を表示し、`status`、`code_kind`、`error_code`、`retryable`、`error_id` をAntigravity専用の入れ子diagnostic metadataとして保持します。stdoutに有用なエラーがあればそちらを優先します。不正なmarkerと旧版のplain stderrは従来のfallbackを維持します。providerの `retryable` は診断情報としてのみ扱い、その値や終了コード3を理由にタスクを自動再送しません。
+Agy 1.2.6以降は、stderrに構造化された `AGY_ERROR: { ... }` を出力して終了コード3で終了する場合があります。stdoutに利用可能なエラーがないときは、検証済みの `short_error` を表示し、`status`、`code_kind`、`error_code`、`retryable`、`error_id` をAntigravity専用の入れ子diagnostic metadataとして保持します。stdoutに有用なエラーがあればそちらを優先します。不正なmarkerと旧版のplain stderrは従来のfallbackを維持します。
+
+スケジュール実行では `retryable: false` なら通信障害でも再試行しません。`true` または未指定の場合は従来の通信障害判定に従い、フラグだけで再送はしません。フラグの有無にかかわらず、ストリームでツール実行や回答本文を検出した後、workspace書き込みの復旧失敗時、タイムアウトや中断などの明示的な終了時は再送しません。Agy 1.6.4でプロキシへの接続が拒否された例では `finished_reason: "error"` が返るため、`retryable: true` でも再試行しません。
 
 `SKIP_PERMISSIONS=true` 既定時は、非対話運用で permission 待ちにならないよう `--dangerously-skip-permissions` を渡します。個人用・信頼済み workspace 前提の設定です。
 
