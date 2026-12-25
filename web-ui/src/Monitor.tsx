@@ -124,6 +124,7 @@ export interface MonitorSession {
   processingTime?: MonitorProcessingTime;
   estimatedCost?: MonitorEstimatedCost;
   providerTitle?: string;
+  providerModel?: string;
   progressCard?: {
     revision: number;
     updatedAt: string;
@@ -1345,6 +1346,9 @@ export function Monitor() {
                           formatEstimatedCost(selected.estimatedCost.value),
                         ],
                       ]
+                    : []),
+                  ...(selected.providerModel
+                    ? [['provider-model', 'Agyの報告モデル', selected.providerModel]]
                     : []),
                   ...(selected.providerTitle
                     ? [['provider-title', 'AI側の会話名', selected.providerTitle]]

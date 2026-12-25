@@ -22,6 +22,7 @@ const fields = [
   'closedAt',
   'closeReason',
   'providerTitle',
+  'providerModel',
   'transcriptRevision',
 ] as const;
 const nestedFields: Record<string, string[]> = {

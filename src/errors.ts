@@ -214,6 +214,18 @@ export function formatAgentErrorForUser(error: unknown, opts?: { timeoutMs?: num
   }
 }
 
+// Veto only replay of the whole job, not the runner's own targeted recovery.
+const blockedScheduledReplays = new WeakSet<Error>();
+
+export function preventScheduledReplay(error: unknown): void {
+  if (error instanceof Error) blockedScheduledReplays.add(error);
+}
+
+export function shouldRetryScheduledError(error: unknown): boolean {
+  if (error instanceof Error && blockedScheduledReplays.has(error)) return false;
+  return !isNonRetryableError(error) && isTransientNetworkError(error);
+}
+
 /**
  * 一時的なネットワーク起因のエラーか（リトライで回復する見込みがあるもの）。
  * scheduler のジョブ実行リトライ判断などに使う。

@@ -5,9 +5,11 @@ import {
   AntigravityTimeoutError,
   formatAgentErrorForUser,
   isNonRetryableError,
+  shouldRetryScheduledError,
 } from '../src/errors.js';
 import hookTermination from './fixtures/antigravity-hook-termination-1.4.12.json';
 import missingConversation from './fixtures/antigravity-missing-conversation-1.5.21.json';
+import networkFailure from './fixtures/antigravity-network-error-1.6.4.json';
 import printTimeout from './fixtures/antigravity-print-timeout-1.5.0.json';
 import { processManager } from '../src/process-manager.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -284,6 +286,103 @@ describe('AntigravityRunner', () => {
   };
   const agyErrorLine = (overrides: Record<string, unknown> = {}) =>
     `AGY_ERROR: ${JSON.stringify({ ...agyError, ...overrides })}\n`;
+
+  describe.each(['run', 'stream'])('Agy scheduler retries (%s)', (mode) => {
+    it('does not replay an Agy 1.6.4 proxy refusal despite retryable=true', async () => {
+      const runner = new AntigravityRunner({});
+      const observed = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+        (e) => e
+      );
+      const proc = await waitForProcess();
+      const capture = mode === 'run' ? networkFailure.json : networkFailure.stream;
+      for (const line of capture.stdout) {
+        proc.stdout.emit('data', Buffer.from(JSON.stringify(line) + '\n'));
+      }
+      proc.stderr.emit('data', Buffer.from(capture.stderr));
+      proc.emit('close', capture.exitCode);
+      const error = await observed;
+      expect(error).toBeInstanceOf(AntigravityTurnError);
+      expect(error).toMatchObject({
+        finishedReason: 'error',
+        providerDiagnostic: { antigravity: { retryable: true } },
+      });
+      expect(shouldRetryScheduledError(error)).toBe(false);
+      expect(await getProcesses()).toHaveLength(1);
+    });
+
+    it.each([
+      ['request timed out', true, 0, undefined, false],
+      ['ETIMEDOUT', false, 0, undefined, false],
+      ['ETIMEDOUT', true, 1, undefined, true],
+      ['ETIMEDOUT', true, 1, 'error', false],
+      ['ETIMEDOUT', true, 0, 'interrupted', false],
+      ['ETIMEDOUT', true, 0, 'print_timeout', false],
+      ['quota exceeded', true, 0, undefined, false],
+      ['ETIMEDOUT', undefined, 1, undefined, true],
+    ] as const)(
+      'checks %s retryable=%s turns=%i reason=%s',
+      async (detail, retryable, turns, reason, expected) => {
+        const runner = new AntigravityRunner({});
+        const observed = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+          (e) => e
+        );
+        const proc = await waitForProcess();
+        const result = {
+          status: 'ERROR',
+          response: '',
+          error: detail,
+          finished_reason: reason,
+          num_turns: turns,
+          usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+        };
+        proc.stdout.emit(
+          'data',
+          Buffer.from(JSON.stringify(mode === 'run' ? result : { event: 'result', result }) + '\n')
+        );
+        proc.stderr.emit(
+          'data',
+          Buffer.from('AGY_ERROR: ' + JSON.stringify({ short_error: detail, retryable }) + '\n')
+        );
+        proc.emit('close', 3);
+        expect(shouldRetryScheduledError(await observed)).toBe(expected);
+        expect(await getProcesses()).toHaveLength(1);
+      }
+    );
+  });
+
+  it.each([
+    ['tool', true],
+    ['tool', undefined],
+    ['agent_response', undefined],
+  ] as const)(
+    'does not retry after %s even with zero counters (retryable=%s)',
+    async (step_type, retryable) => {
+      const observed = new AntigravityRunner({}).runStream('task', {}).catch((e) => e);
+      const proc = await waitForProcess();
+      proc.stdout.emit(
+        'data',
+        Buffer.from(
+          JSON.stringify({
+            event: 'step_update',
+            step_update: { step_type, state: 'ACTIVE', text_delta: 'partial' },
+          }) + '\n'
+        )
+      );
+      proc.stdout.emit(
+        'data',
+        Buffer.from(
+          '{"event":"result","result":{"status":"ERROR","response":"","error":"ETIMEDOUT","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0}}}\n'
+        )
+      );
+      if (retryable)
+        proc.stderr.emit(
+          'data',
+          Buffer.from('AGY_ERROR: {"short_error":"ETIMEDOUT","retryable":true}\n')
+        );
+      proc.emit('close', 3);
+      expect(shouldRetryScheduledError(await observed)).toBe(false);
+    }
+  );
 
   it('probes Agy 1.1.9 once and disables slash expansion for run and stream', async () => {
     const { spawn } = await import('child_process');
@@ -1339,6 +1438,42 @@ describe('AntigravityRunner', () => {
 
     await expect(promise).resolves.toEqual({ result: 'memory written', sessionId: 'conv-write' });
     expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not replay a scheduled task after its workspace recovery times out', async () => {
+    const observed = new AntigravityRunner({}).run('task').catch((e) => e);
+    const first = await waitForProcess();
+    first.stdout.emit(
+      'data',
+      Buffer.from(
+        JSON.stringify({
+          status: 'ERROR',
+          conversation_id: 'conv-write',
+          error:
+            'write_to_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-write/',
+        })
+      )
+    );
+    first.emit('close', 1);
+    const recovery = await waitForProcess(2);
+    recovery.stdout.emit(
+      'data',
+      Buffer.from(
+        JSON.stringify({
+          status: 'ERROR',
+          error: 'ETIMEDOUT',
+          response: '',
+          num_turns: 0,
+          usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0 },
+        })
+      )
+    );
+    recovery.stderr.emit(
+      'data',
+      Buffer.from('AGY_ERROR: {"short_error":"ETIMEDOUT","retryable":true}\n')
+    );
+    recovery.emit('close', 3);
+    expect(shouldRetryScheduledError(await observed)).toBe(false);
   });
 
   it('does not repeat workspace write recovery after the continuation fails', async () => {

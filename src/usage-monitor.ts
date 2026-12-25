@@ -8,7 +8,7 @@ import { antigravityApiKey } from './antigravity-auth.js';
 import {
   updateSessionContextUsageByProviderSession,
   updateSessionEstimatedCostByProviderSession,
-  updateSessionProviderTitle,
+  updateSessionProviderMetadata,
 } from './sessions.js';
 
 const TIMEOUT_MS = 5000;
@@ -49,6 +49,7 @@ export interface AccountUsageProvider {
 }
 
 interface AntigravityStatusPayload {
+  model?: { id?: unknown; display_name?: unknown };
   conversation_id?: string;
   conversation_title?: string;
   plan_tier?: string;
@@ -491,6 +492,19 @@ function parseAgyContext(window: AntigravityStatusPayload['context_window']) {
   return { contextWindow, usedTokens, providerPercent };
 }
 
+function agyReportedModel(model: AntigravityStatusPayload['model']): string | undefined {
+  const clean = (value: unknown) =>
+    typeof value === 'string' &&
+    value.length <= 160 &&
+    !/\p{Cc}/u.test(value) &&
+    !/^auto$/i.test(value.trim())
+      ? value.trim()
+      : '';
+  const id = clean(model?.id);
+  const label = clean(model?.display_name);
+  return id && label && id !== label ? `${label} · ${id}` : id || label || undefined;
+}
+
 export function parseAntigravityStatus(
   payload: unknown,
   now?: number
@@ -498,6 +512,7 @@ export function parseAntigravityStatus(
   groups: AccountUsageGroup[];
   conversationId?: string;
   conversationTitle?: string;
+  providerModel?: string;
   context?: ReturnType<typeof parseAgyContext>;
   estimatedCost?: number;
 } {
@@ -550,6 +565,7 @@ export function parseAntigravityStatus(
   return {
     groups,
     conversationId: status?.conversation_id,
+    ...(status?.model ? { providerModel: agyReportedModel(status.model) } : {}),
     ...(typeof status?.conversation_title === 'string'
       ? { conversationTitle: status.conversation_title }
       : {}),
@@ -564,13 +580,19 @@ export function applyAntigravitySessionUsage(
   parsed: {
     conversationId?: string;
     conversationTitle?: string;
+    providerModel?: string;
     context?: ReturnType<typeof parseAgyContext>;
     estimatedCost?: number;
   },
   measuredAt?: number
 ): { contextUpdated: boolean; costUpdated: boolean } {
   if (!parsed.conversationId) return { contextUpdated: false, costUpdated: false };
-  updateSessionProviderTitle('antigravity', parsed.conversationId, parsed.conversationTitle);
+  updateSessionProviderMetadata(
+    'antigravity',
+    parsed.conversationId,
+    parsed.conversationTitle,
+    'providerModel' in parsed ? (parsed.providerModel ?? '') : undefined
+  );
   return {
     contextUpdated: parsed.context
       ? updateSessionContextUsageByProviderSession(

@@ -26,6 +26,8 @@ import {
   AntigravityTurnError,
   formatErrorDiagnostic,
   isNonRetryableError,
+  isTransientNetworkError,
+  preventScheduledReplay,
   NonRetryableError,
 } from './errors.js';
 import type { ChatPlatform } from './prompts/index.js';
@@ -550,14 +552,19 @@ export class AntigravityRunner extends CliRunnerBase {
       console.warn(
         `[antigravity] Retrying failed workspace write without ArtifactMetadata in conversation ${conversationId.slice(0, 8)}...`
       );
-      return this.runOnce(
-        WORKSPACE_WRITE_RECOVERY_PROMPT,
-        {
-          ...options,
-          sessionId: conversationId,
-        },
-        { recordPrompt: false }
-      );
+      try {
+        return await this.runOnce(
+          WORKSPACE_WRITE_RECOVERY_PROMPT,
+          {
+            ...options,
+            sessionId: conversationId,
+          },
+          { recordPrompt: false }
+        );
+      } catch (recoveryError) {
+        preventScheduledReplay(recoveryError);
+        throw recoveryError;
+      }
     }
   }
 
@@ -681,6 +688,7 @@ export class AntigravityRunner extends CliRunnerBase {
             { recordPrompt: false }
           );
         } catch (recoveryError) {
+          preventScheduledReplay(recoveryError);
           return notifyFailure(recoveryError);
         }
       }
@@ -784,9 +792,15 @@ export class AntigravityRunner extends CliRunnerBase {
     let sawNativeEvent = false;
     let backendReady = false;
     let sawStepUpdate = false;
+    let sawTool = false;
     const emittedToolSteps = new Set<string>();
     let cachedStderr = '';
     let cachedStderrError: AntigravityStderrError | undefined;
+    const streamFailure = (error: Error, diagnostic?: AntigravityStderrError) => {
+      if (diagnostic) this.attachDiagnostic(error, diagnostic);
+      if (sawTool || fullText) preventScheduledReplay(error);
+      return error;
+    };
     const getStderrError = (stderr: string): AntigravityStderrError | undefined => {
       if (stderr !== cachedStderr) {
         cachedStderr = stderr;
@@ -840,6 +854,7 @@ export class AntigravityRunner extends CliRunnerBase {
           }
 
           if (step.step_type === 'tool') {
+            sawTool = true;
             const toolName = step.tool_name ?? step.tool_info?.name ?? 'tool';
             const input = this.toRecord(step.tool_info?.parameters);
             const toolId =
@@ -875,11 +890,13 @@ export class AntigravityRunner extends CliRunnerBase {
           if (result.status === 'ERROR') {
             sawErrorResult = true;
             errorDetail = this.extractErrorMessage(result);
-            if (!errorDetail) return undefined;
-            // Wait for Agy to close before starting the recovery process for this known error.
-            // Starting it directly from the data event would overlap two managed processes for
-            // the same channel and could corrupt cancellation/timeout ownership.
-            if (isAntigravityWorkspaceArtifactPathError(errorDetail)) return undefined;
+            // Wait for late AGY_ERROR hints only when retry/recovery is possible.
+            if (
+              !errorDetail ||
+              isTransientNetworkError(errorDetail) ||
+              isAntigravityWorkspaceArtifactPathError(errorDetail)
+            )
+              return undefined;
             return phase === 'stream'
               ? new AntigravityConversationError(errorDetail, sessionId)
               : undefined;
@@ -928,7 +945,7 @@ export class AntigravityRunner extends CliRunnerBase {
         }
         if (!sawResult) {
           if (stderrError) {
-            throw this.attachDiagnostic(new Error(stderrError.short_error), stderrError);
+            throw streamFailure(new Error(stderrError.short_error), stderrError);
           }
           throw new Error('Antigravity CLI stream ended without a result event');
         }
@@ -943,9 +960,7 @@ export class AntigravityRunner extends CliRunnerBase {
             errorDetail ?? stderrError?.short_error ?? 'Antigravity CLI returned ERROR',
             sessionId
           );
-          throw stderrError
-            ? this.attachDiagnostic(conversationError, stderrError)
-            : conversationError;
+          throw streamFailure(conversationError, stderrError);
         }
         const denialNotice = this.withDeniedActions({ denied_actions: deniedActions });
         if (
@@ -959,9 +974,7 @@ export class AntigravityRunner extends CliRunnerBase {
               'Antigravity CLI returned SUCCESS JSON without a response',
             sessionId
           );
-          throw stderrError
-            ? this.attachDiagnostic(conversationError, stderrError)
-            : conversationError;
+          throw streamFailure(conversationError, stderrError);
         }
         const result = withPrintTimeoutNotice(
           this.withDeniedActions({ response: fullText, denied_actions: deniedActions }),
@@ -1009,7 +1022,7 @@ export class AntigravityRunner extends CliRunnerBase {
           sessionId && isAntigravityWorkspaceArtifactPathError(error)
             ? new AntigravityConversationError(error.message, sessionId, { cause: error })
             : error;
-        return stderrError ? this.attachDiagnostic(wrapped, stderrError) : wrapped;
+        return streamFailure(wrapped, stderrError);
       },
     };
   }
@@ -1205,6 +1218,8 @@ export class AntigravityRunner extends CliRunnerBase {
 
   private attachDiagnostic<T extends Error>(error: T, diagnostic: AntigravityStderrError): T {
     const outputError = error as AntigravityOutputError;
+    // Agy may veto a retry, but cannot authorize replay of a whole scheduled job.
+    if (diagnostic.retryable === false) preventScheduledReplay(error);
     outputError.providerDiagnostic = { antigravity: diagnostic };
     if (!this.reportedDiagnostics.has(diagnostic)) {
       this.reportedDiagnostics.add(diagnostic);
