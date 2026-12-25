@@ -1,3 +1,4 @@
+import { withAccount } from '../src/backend-accounts.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ClaudeCodeRunner } from '../src/claude-code.js';
 
@@ -150,6 +151,24 @@ describe('ClaudeCodeRunner args', () => {
     const { spawnOptions } = await getSpawnArgs(runner, 'hello');
 
     expect(spawnOptions.env.ANTHROPIC_API_KEY).toBe('sk-ant-test-key');
+  });
+
+  it('isolates named Claude login from default bare API authentication', async () => {
+    process.env.CLAUDE_CODE_BARE = 'true';
+    process.env.ANTHROPIC_API_KEY = 'fixture-only';
+    process.env.XANGI_ACCOUNTS = JSON.stringify([
+      { backend: 'claude-code', id: 'A', home: process.cwd() },
+    ]);
+    const runner = new ClaudeCodeRunner({});
+    const named = await withAccount('claude-code', 'A', () => getSpawnArgs(runner, 'hello'));
+    expect(named.args).not.toContain('--bare');
+    expect(named.spawnOptions.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(named.spawnOptions.env.CLAUDE_CONFIG_DIR).toBe(process.cwd());
+    vi.clearAllMocks();
+    const normal = await getSpawnArgs(runner, 'hello');
+    expect(normal.args).toContain('--bare');
+    expect(normal.spawnOptions.env.ANTHROPIC_API_KEY).toBe('fixture-only');
+    expect(normal.spawnOptions.env.CLAUDE_CONFIG_DIR).toBeUndefined();
   });
 
   it('should include --bare when CLAUDE_CODE_BARE=true', async () => {

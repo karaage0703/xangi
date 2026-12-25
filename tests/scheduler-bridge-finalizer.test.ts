@@ -91,7 +91,7 @@ function buildBridge(
     turnCoordinator,
   } as unknown as Parameters<typeof registerDiscordSchedulerBridge>[0]);
   if (!capturedRunner) throw new Error('agent runner not registered');
-  return { runner: capturedRunner, thinkingMsg, channel, agentRunner };
+  return { runner: capturedRunner, thinkingMsg, channel, agentRunner, scheduler };
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -110,6 +110,14 @@ describe('scheduler-bridge stream finalizer (issue #293)', () => {
   afterEach(() => {
     clearSessions();
     rmSync(sessionsDir, { recursive: true, force: true });
+  });
+
+  it('normalizes masked links in scheduled messages without an agent', async () => {
+    const { scheduler, channel } = buildBridge(vi.fn());
+    const [platform, send] = scheduler.registerSender.mock.calls[0];
+    expect(platform).toBe('discord');
+    await send('channel-1', '[📝 原稿](https://example.org)');
+    expect(channel.send).toHaveBeenCalledWith('📝 [原稿](https://example.org)');
   });
 
   it('通常ターン中のscheduler taskを共有調停器で待たせ、完了後に開始する', async () => {

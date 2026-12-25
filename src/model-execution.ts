@@ -1,5 +1,6 @@
 /** A snapshot of one execution, independent of mutable channel/CLI defaults. */
 export interface ModelExecution {
+  account?: string;
   turnId: string;
   backend: string;
   configuredModel?: string;

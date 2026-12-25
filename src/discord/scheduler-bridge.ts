@@ -5,6 +5,7 @@ import type { Config } from '../config.js';
 import type { AgentRunner } from '../agent-runner.js';
 import type { Scheduler } from '../scheduler.js';
 import { buildAttachmentResult } from '../file-utils.js';
+import { normalizeDiscordLinks } from './masked-links.js';
 import { splitDiscordMessage } from '../message-split.js';
 import { DISCORD_SAFE_LENGTH } from '../constants.js';
 import { formatAgentErrorForUser } from '../errors.js';
@@ -46,7 +47,9 @@ export function registerDiscordSchedulerBridge(deps: SchedulerBridgeDeps): void 
   scheduler.registerSender('discord', async (channelId, msg) => {
     const channel = await client.channels.fetch(channelId);
     if (!channel || !('send' in channel)) throw new Error(`Channel not found: ${channelId}`);
-    await (channel as { send: (content: string) => Promise<unknown> }).send(msg);
+    await (channel as { send: (content: string) => Promise<unknown> }).send(
+      normalizeDiscordLinks(msg)
+    );
   });
 
   // スケジューラにエージェント実行関数を登録

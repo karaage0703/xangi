@@ -1,3 +1,4 @@
+import { withAccount } from '../src/backend-accounts.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -563,6 +564,35 @@ describe('PersistentRunner', () => {
       apiRunner.shutdown();
     } catch {
       // ignore
+    }
+  });
+
+  it('isolates named Claude login from default bare API authentication', async () => {
+    process.env.CLAUDE_CODE_BARE = 'true';
+    process.env.ANTHROPIC_API_KEY = 'fixture-only';
+    process.env.XANGI_ACCOUNTS = JSON.stringify([
+      { backend: 'claude-code', id: 'A', home: process.cwd() },
+    ]);
+    const { spawn } = await import('child_process');
+    const named = new PersistentRunner({ workdir: process.cwd() });
+    const normal = new PersistentRunner({ workdir: process.cwd() });
+    try {
+      withAccount('claude-code', 'A', () => named.run('named')).catch(() => {});
+      normal.run('default').catch(() => {});
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(2));
+      const calls = vi.mocked(spawn).mock.calls;
+      const isolated = calls.find(
+        ([, , options]) => options?.env?.CLAUDE_CONFIG_DIR === process.cwd()
+      );
+      const api = calls.find(([, , options]) => options?.env?.ANTHROPIC_API_KEY === 'fixture-only');
+      expect(isolated).toBeDefined();
+      expect(isolated?.[1]).not.toContain('--bare');
+      expect(isolated?.[2]?.env?.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(api?.[1]).toContain('--bare');
+      expect(api?.[2]?.env?.CLAUDE_CONFIG_DIR).toBeUndefined();
+    } finally {
+      named.shutdown();
+      normal.shutdown();
     }
   });
 

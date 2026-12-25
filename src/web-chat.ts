@@ -1,3 +1,11 @@
+import { accountSettings, changeAccountSettings } from './web-account-settings.js';
+import { ValidationError as AccountValidationError } from './errors.js';
+import {
+  agentAccount,
+  currentAccountId,
+  selectedAccount,
+  withAccount,
+} from './backend-accounts.js';
 import { supportsTextOnly, textOnly } from './text-only.js';
 import { sharedDelegationDefaults } from './agent-connection-work.js';
 import {
@@ -178,7 +186,8 @@ import {
   stripReplySuggestionMarkup,
 } from './reply-suggestions.js';
 import type { AgentBackend, Config, EffortLevel } from './config.js';
-import { loadReplySuggestionsEnabled } from './settings.js';
+import { readAccountDirectory, hideAccountEmails } from './account-identity.js';
+import { saveSettings, loadReplySuggestionsEnabled } from './settings.js';
 import type { BackendResolver, ChannelOverride } from './backend-resolver.js';
 import { discoverBackendModels } from './backend-models.js';
 import {
@@ -195,7 +204,11 @@ import {
 } from './web-schedules.js';
 import type { Skill } from './skills.js';
 import { processManager } from './process-manager.js';
-import { executeWebCommand, getWebCommandDefinitions } from './web-slash-commands.js';
+import {
+  executeWebCommand,
+  getWebCommandDefinitions,
+  webModelOptions,
+} from './web-slash-commands.js';
 import { WorkspaceBrowser, WorkspaceBrowserError } from './workspace-browser.js';
 import { prependWebProjectPrompt, WebProjectError, normalizeAgentOptions } from './web-projects.js';
 import { registerStreamFinalizer } from './stream-finalizer.js';
@@ -787,11 +800,13 @@ ${delegatedTeam.prompt}`
     if (effort && !hasUsableModelForEffort(backend, model)) {
       throw new AgentRunError(`${backend}でeffortを指定するにはモデルも必要です`, 400);
     }
-    await validateDiscoveredModelEffort(
-      backend,
-      model,
-      effort,
-      (message) => new AgentRunError(message, 400)
+    await withAccount(backend, currentAccountId(backend, execution?.account), () =>
+      validateDiscoveredModelEffort(
+        backend,
+        model,
+        effort,
+        (message) => new AgentRunError(message, 400)
+      )
     );
 
     const workspace =
@@ -2002,9 +2017,14 @@ ${delegatedTeam.prompt}`
     body: Record<string, unknown>
   ): { workspace: boolean; backend: boolean } => {
     const workspace = body.workspaceId !== undefined;
-    const backend = ['backend', 'model', 'effort', 'localLlmMode', 'localLlmReasoningEffort'].some(
-      (key) => body[key] !== undefined
-    );
+    const backend = [
+      'backend',
+      'account',
+      'model',
+      'effort',
+      'localLlmMode',
+      'localLlmReasoningEffort',
+    ].some((key) => body[key] !== undefined);
     if (workspace && options.config?.features?.workspaceSwitching === false) {
       throw new WebProjectError('workspace switching is disabled', 403);
     }
@@ -2445,6 +2465,31 @@ ${delegatedTeam.prompt}`
       return;
     }
 
+    if (url === '/api/account-settings' && (req.method === 'GET' || req.method === 'POST')) {
+      if (
+        req.method === 'POST' &&
+        (!acceptsSameHostMutation(req) || options.config?.features?.runtimeSettings === false)
+      ) {
+        sendJson(res, 403, { error: 'アカウント設定の変更は許可されていません' });
+        return;
+      }
+      try {
+        const result =
+          req.method === 'GET'
+            ? { accounts: accountSettings() }
+            : await changeAccountSettings(await readBody(req));
+        sendJson(res, 200, result, { 'Cache-Control': 'no-store' });
+      } catch (error) {
+        sendJson(res, 400, {
+          error:
+            error instanceof AccountValidationError
+              ? error.message
+              : 'アカウント設定を処理できませんでした',
+        });
+      }
+      return;
+    }
+
     if (url === '/api/connection-settings' && req.method === 'GET') {
       sendJson(res, 200, await webConnectionSettingsSnapshot(), { 'Cache-Control': 'no-store' });
       return;
@@ -2525,11 +2570,22 @@ ${delegatedTeam.prompt}`
         );
         return;
       }
-      const discovery = await (options.discoverModels ?? discoverBackendModels)(backend);
+      const requested = new URL(rawUrl, 'http://localhost').searchParams.get('account');
+      let discovery;
+      try {
+        discovery = await withAccount(backend, agentAccount(backend, requested), () =>
+          (options.discoverModels ?? discoverBackendModels)(backend)
+        );
+      } catch (error) {
+        if (!(error instanceof AccountValidationError)) throw error;
+        sendJson(res, 400, { error: error.message });
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       res.end(
         JSON.stringify({
           ...discovery,
+          models: webModelOptions(discovery),
           supportedEfforts: getSupportedEffortLevels(backend),
         })
       );
@@ -3048,7 +3104,17 @@ ${delegatedTeam.prompt}`
         const selectedModel = commandUrl.searchParams.get('model') || undefined;
         const modelDiscovery =
           selectedBackend && options.resolver?.isBackendSelectable(selectedBackend)
-            ? await (options.discoverModels ?? discoverBackendModels)(selectedBackend)
+            ? await withAccount(
+                selectedBackend,
+                selectedAccount(
+                  selectedBackend,
+                  commandUrl.searchParams.get('account') ?? undefined,
+                  appSessionId
+                    ? options.resolver.getChannelOverride(webContextKey(appSessionId))
+                    : undefined
+                ),
+                () => (options.discoverModels ?? discoverBackendModels)(selectedBackend)
+              )
             : undefined;
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(
@@ -3430,6 +3496,7 @@ ${delegatedTeam.prompt}`
           }
           return {
             ...agent,
+            account: currentAccountId(agent.backend || '', agent.account),
             textOnlyV1: supportsTextOnly(agent),
             workChannel: agentWorkChannel(agent.id) || null,
             avatarUrl: findAgentAvatar(dataDir, agent.id)?.url,
@@ -3672,7 +3739,11 @@ ${delegatedTeam.prompt}`
         assertProjectSettingsEnabled(body);
         if (body.workspaceId !== undefined) await resolveWorkspace(body.workspaceId);
         const previous = id ? webProjects.agent(id) : undefined;
-        const settings = await parseProjectBackendSettings({ ...previous, ...body });
+        const backend = body.backend === undefined ? previous?.backend : body.backend;
+        const account = agentAccount(backend, body.account, previous);
+        const settings = await withAccount(String(backend), account, () =>
+          parseProjectBackendSettings({ ...previous, ...body })
+        );
         const agent = webProjects.saveAgent({ ...body, ...settings }, id);
         return { status: id ? 200 : 201, body: { agent } };
       });
@@ -3724,6 +3795,35 @@ ${delegatedTeam.prompt}`
         const project = webProjects.update(projectId, body);
         return { body: { project } };
       });
+      return;
+    }
+
+    if (url === '/api/ai-accounts' && (req.method === 'GET' || req.method === 'POST')) {
+      res.setHeader('Cache-Control', 'no-store');
+      try {
+        if (req.method === 'POST') {
+          if (
+            options.config?.features?.runtimeSettings === false ||
+            process.env.XANGI_CONNECTION_AGENT_ID
+          ) {
+            sendJson(res, 403, { error: '設定を変更できません' });
+            return;
+          }
+          const body = await readBody(req);
+          if (typeof body.hideAccountEmails !== 'boolean') {
+            sendJson(res, 400, { error: '表示設定を確認してください' });
+            return;
+          }
+          saveSettings({ hideAccountEmails: body.hideAccountEmails });
+        }
+        if (req.method === 'POST' || rawUrl.includes('?preferences')) {
+          sendJson(res, 200, { hidden: hideAccountEmails() });
+        } else {
+          sendJson(res, 200, await readAccountDirectory());
+        }
+      } catch {
+        sendJson(res, 500, { error: 'AIアカウント設定を確認してください' });
+      }
       return;
     }
 

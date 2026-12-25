@@ -1,3 +1,4 @@
+import { monitorIdentity, useAccountDirectory } from './AIAccounts';
 import {
   SESSION_SOURCE_FILTERS,
   sessionSource,
@@ -80,6 +81,7 @@ interface UsageGroup {
 }
 
 interface UsageProvider {
+  unavailable?: boolean;
   id: string;
   label: string;
   sourceUpdatedAt?: string;
@@ -356,7 +358,7 @@ export function displayUsageProviders(providers: UsageProvider[]): UsageProvider
       ...provider,
       groups: visibleUsageGroups(provider.groups),
     }))
-    .filter((provider) => provider.groups.length > 0);
+    .filter((provider) => provider.unavailable || provider.groups.length > 0);
 }
 
 export function accountUsageStatusLabel(stale?: boolean): string | undefined {
@@ -645,6 +647,7 @@ export function revealMonitorDetail(
 }
 
 export function Monitor() {
+  const { data: directory } = useAccountDirectory(true);
   const [sessions, setSessions] = useState<MonitorSession[]>([]);
   const [filters, setFilters] = useState<MonitorFilter[]>(['chat', 'web']);
   const [timeRange, setTimeRange] = useState<MonitorTimeRange>('24h');
@@ -1153,6 +1156,8 @@ export function Monitor() {
                 <article className="monitor-usage-provider" key={provider.id}>
                   <header className="monitor-usage-provider-header">
                     <strong>{provider.label}</strong>
+                    <span className="monitor-login">{monitorIdentity(directory, provider.id)}</span>
+                    {provider.unavailable && <span>取得不可</span>}
                     {provider.sourceUpdatedAt && (
                       <span
                         className={`monitor-usage-source-time ${provider.sourceType === 'snapshot' ? 'snapshot' : ''}`}

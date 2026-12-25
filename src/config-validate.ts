@@ -172,6 +172,7 @@ function isRecognizedChannelId(channelId: string): boolean {
 }
 
 export interface ChannelOverrideIssue {
+  invalidAccount?: boolean;
   channelId: string;
   message: string;
 }
@@ -188,6 +189,7 @@ export function validateChannelOverrides(raw: string): {
       backend?: string;
       model?: string;
       effort?: string;
+      account?: string;
       localLlmMode?: string;
       localLlmReasoningEffort?: string;
     }
@@ -220,6 +222,7 @@ export function validateChannelOverrides(raw: string): {
       backend?: string;
       model?: string;
       effort?: string;
+      account?: string;
       localLlmMode?: string;
       localLlmReasoningEffort?: string;
     }
@@ -241,6 +244,7 @@ export function validateChannelOverrides(raw: string): {
       backend?: string;
       model?: string;
       effort?: string;
+      account?: string;
       localLlmMode?: string;
       localLlmReasoningEffort?: string;
     } = {};
@@ -264,6 +268,16 @@ export function validateChannelOverrides(raw: string): {
         issues.push({ channelId, message: `model は文字列が必要です。このエントリは無視します` });
         valid = false;
       }
+    }
+    if (o.account !== undefined) {
+      if (
+        typeof o.account !== 'string' ||
+        !/^[\p{L}\p{N}_-]{1,32}$/u.test(o.account) ||
+        !['codex', 'claude-code'].includes(String(o.backend))
+      ) {
+        issues.push({ channelId, message: 'アカウント名またはバックエンドが不正です' });
+        valid = false;
+      } else entry.account = o.account;
     }
     if (o.effort !== undefined) {
       if (typeof o.effort === 'string' && (EFFORT_LEVELS as readonly string[]).includes(o.effort)) {
@@ -335,6 +349,12 @@ export function validateChannelOverrides(raw: string): {
       valid = false;
     }
 
+    if (!valid && o.account !== undefined)
+      issues.push({
+        channelId,
+        invalidAccount: true,
+        message: '指定アカウントの設定を読み込めません',
+      });
     if (valid) {
       result[channelId] = entry;
     }

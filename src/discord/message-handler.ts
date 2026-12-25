@@ -27,6 +27,7 @@ import { runWithBubbleEvents } from '../bubble-events-runner.js';
 import { threadIdFor, turnIdFor } from '../events-emitter.js';
 import { downloadFile, buildAttachmentResult, buildPromptWithAttachments } from '../file-utils.js';
 import { recoverAttachmentOnce } from '../attachment-recovery.js';
+import { normalizeDiscordLinks } from './masked-links.js';
 import { splitDiscordMessage } from '../message-split.js';
 import { DEFAULT_TIMEOUT_MS, DISCORD_MAX_LENGTH, DISCORD_SAFE_LENGTH } from '../constants.js';
 import { StreamSession } from '../stream-session.js';
@@ -434,7 +435,7 @@ export async function processPrompt(
                 DISCORD_MAX_LENGTH
               );
         const payload: { content: string; components?: ActionRowBuilder<ButtonBuilder>[] } = {
-          content,
+          content: normalizeDiscordLinks(content),
         };
         if (showButtons && !needsSkipRunner) {
           payload.components = [

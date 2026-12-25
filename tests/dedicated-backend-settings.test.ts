@@ -38,6 +38,10 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
   const dataDir = join(root, 'data');
   const workdir = join(root, 'workspace');
   await mkdir(workdir);
+  vi.stubEnv(
+    'XANGI_ACCOUNTS',
+    JSON.stringify([{ backend: 'claude-code', id: 'A', home: workdir }])
+  );
   initSessions(dataDir);
   const registry = await WorkspaceRegistry.open({ dataDir, defaultWorkspacePath: workdir });
   const catalog = new ProjectCatalog(dataDir);
@@ -76,7 +80,9 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
   const output = join(root, 'output.json');
   const restarted = join(root, 'restarted.json');
   const module = (name: string) => JSON.stringify(pathToFileURL(resolve('src', name)).href);
-  await writeFile(worker, `
+  await writeFile(
+    worker,
+    `
     import { existsSync, writeFileSync } from 'node:fs';
     import { buildSlashCommands, createInteractionHandler } from ${module('discord/slash-commands.ts')};
     import { installDedicatedAgentSettingsReceiver, requestDedicatedAgentSettings } from ${module('agent-connection-settings.ts')};
@@ -106,7 +112,7 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
     const handler = createInteractionHandler({ config, resolver, agentRunner, workdir, workspaceRegistry: registry, discoverModels });
     function slash(action, parentId = 'work-channel', userId = '123', inThread = true, scope = null) {
       const values = action === 'set'
-        ? { type: 'claude-code', model: 'fixture-model', effort: 'high', scope }
+        ? { type: 'claude-code', model: 'fixture-model', effort: 'high', scope, account: scope ? null : 'A' }
         : { scope };
       return interact('backend', action, values, { parentId, userId, inThread });
     }
@@ -179,6 +185,9 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
       const respondToBots = await interact('settings', null, { item: 'respondtobots', value: 'on' });
       writeFileSync(${JSON.stringify(output)}, JSON.stringify({
         subcommands, models, unauthorized, directUnauthorized, wrongChannel, saved, status,
+        hasAccount: commands.options.find(o=>o.name==='set').options.some(o=>o.name==='account'),
+        newAccount: resolveAgentBackend(resolver,sessionAgent(after.appSessionId)).account,
+        resetAccount: resetBackend.account ?? null,
         oldBackend: sessionAgent(before.appSessionId)?.backend,
         newBackend: sessionAgent(after.appSessionId)?.backend,
         newSession: before.appSessionId !== after.appSessionId,
@@ -195,7 +204,8 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
     } catch (error) {
       writeFileSync(${JSON.stringify(output)}, JSON.stringify({ error: String(error) }));
     }
-  `);
+  `
+  );
 
   async function startWorker() {
     runtimes = new AgentConnectionRuntimes(dataDir, workdir, registry, {
@@ -225,10 +235,14 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
     wrongChannel: expect.stringContaining('作業チャンネル'),
     saved: expect.stringContaining('fixture-agent のバックエンド設定を保存'),
     status: expect.stringContaining('source: fixture-agent'),
+    hasAccount: true,
+    newAccount: 'A',
+    resetAccount: null,
     oldBackend: 'codex',
     newBackend: 'claude-code',
     newSession: true,
     persistedAfterSet: {
+      account: 'A',
       backend: 'claude-code',
       model: 'fixture-model',
       effort: 'high',
@@ -281,7 +295,9 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
   expect(persistedAfterReset?.effort).toBeUndefined();
   expect(catalog.agent(other.id)?.backend).toBe('codex');
   expect(resolver.getDefault()).toMatchObject({
-    backend: 'codex', model: 'default-model', effort: 'medium',
+    backend: 'codex',
+    model: 'default-model',
+    effort: 'medium',
   });
   expect(process.env.RESPOND_TO_BOTS_ENABLED).toBe('false');
   await runtimes?.stop();
@@ -290,7 +306,10 @@ it('applies dedicated Discord Bot Agent settings on the next turn and restores i
     timeout: 7_000,
   });
   expect(restored).toMatchObject({
-    backend: 'claude-code', model: null, effort: null, respondToBots: 'true',
+    backend: 'claude-code',
+    model: null,
+    effort: null,
+    respondToBots: 'true',
     workspace: { id: registry.getByName('new-workspace')?.id, path: newPath },
   });
 }, 15_000);

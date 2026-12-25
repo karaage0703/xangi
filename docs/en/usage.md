@@ -781,9 +781,44 @@ The setting is persisted in `CHANNEL_OVERRIDES` by channel ID and applies to thr
 channel from the next message without restarting xangi.
 `scope:global` (`--scope global` on Slack) updates `AGENT_BACKEND` / `AGENT_MODEL` / `AGENT_EFFORT` and the live default runner together. An effort is saved only when the selected model supports it. Active turns finish on their previous runner; subsequent turns use the new default. Explicit channel overrides remain unchanged.
 
+**Codex and Claude Code accounts**
+
+In Web Settings, open Connections and API keys → AI accounts. Check the login identifier or rename a display label, including the default login. Renaming preserves the ID and existing channel selections.
+
+To add an account, enter an ID, run the displayed command as the OS user running xangi, then check the identifier. Keep credentials out of the Web form. The new option is available immediately in Web Chat. Restart xangi once to register the first account selector on Discord.
+
+Use Change registration ID for a registered login. Its directory, display label, conversations and channel bindings are preserved. Earlier IDs can be restored but cannot be assigned to another login on the same service. For `default`, only the label can be changed.
+
+Web settings require a writable `.env`. Profiles use `XANGI_ACCOUNTS`, labels use `XANGI_ACCOUNT_LABELS`, and new directories are created under `~/.xangi-accounts/`.
+
+For manual registration, as the OS user running xangi, create private directories for each login. For Codex, set `cli_auth_credentials_store = "file"` in each directory's `config.toml` and protect the credential files. You can add a Claude Code login even with `CLAUDE_CODE_BARE=true`. The default login keeps API-key authentication. Both one-shot and persistent runs for named accounts use their own `CLAUDE_CONFIG_DIR` without `--bare` or the default `ANTHROPIC_API_KEY`.
+
+For SSH or headless Codex login, open the displayed URL on another device and enter the code. Enable device code login in ChatGPT security settings if needed. If you have a local browser, you can omit `--device-auth` and keep the same `CODEX_HOME`.
+
+```sh
+CODEX_HOME=/srv/ai/codex-01 codex login --device-auth
+CLAUDE_CONFIG_DIR=/srv/ai/claude-01 claude auth login
+```
+
+Load the following line from the instance's `.env` at startup. Register up to 24 profiles with absolute paths and names of 1–32 letters, numbers, hyphens or underscores. The name `default` is reserved.
+
+```dotenv
+XANGI_ACCOUNTS=[{"backend":"codex","id":"A","home":"/srv/ai/codex-01"},{"backend":"claude-code","id":"A","home":"/srv/ai/claude-01"}]
+```
+
+- Use `/backend set type:codex account:A` on Discord for the channel and its threads. In Web Chat use `/backend set claude-code --account=A` per conversation. Global settings and the default agent do not support this selector.
+- To configure a custom agent, edit it under Settings → Agents, select Codex or Claude Code, and save the AI account. New conversations use the selection. Dedicated bots load Web edits after xangi restarts.
+- In the assigned Discord work channel, run `/backend set type:codex account:A` to update the agent itself. This also works through its dedicated bot and applies on the next turn. Existing Project and secret conversations keep their original settings.
+- Omitting the name keeps the selection on the same backend. Choose `account:default` to return to the default login. Specify the name again when changing backends. Missing profiles block execution. There is no automatic failover.
+- Settings → AI accounts lists the default and registered Codex and Claude Code logins. Refresh to check the CLI login again. Email addresses appear by default here, in Monitor usage, and in private Discord `/backend status` replies. Choose “Hide email addresses” to show identifiers instead on shared screens. Existing replies remain unchanged.
+- Refresh the channel list from channel settings or the agent editor's work channel section without changing existing bindings.
+- `/backend status` shows the name and the first 12 hex characters of SHA-256 of the lowercased login email when available. Accounts sharing an email produce the same identifier. After checking the login, optionally add `"fingerprint":"<12 hex digits>"` to the profile to block execution if the identifier changes or cannot be read. Without this field xangi only selects the directory.
+- Monitor shows usage and remaining capacity by profile. Unavailable readings are marked separately.
+- Profile names and usage are visible on shared screens. Anyone allowed to switch backends can select registered profiles. Provider sessions are separated by profile, but history, files and tool permissions can still be shared. Use separate environments for isolation.
+
 Discord and Web use `/backend models [type]`; Slack also uses `/backend models [type]`; Telegram and LINE retain `/models [backend]`. Without an argument it checks every backend in `ALLOWED_BACKENDS`; with an argument it checks only that backend. It is read-only and does not change the current backend or model.
 
-Model discovery dynamically reads the models available to the current account from each CLI's official discovery interface. It uses Codex `app-server model/list`, `cursor-agent models`, `grok models`, `opencode models`, and Agy 1.1.12 or later `agy --output-format json models`. If an older Agy explicitly rejects `--output-format`, xangi falls back to `agy models` and accepts both tab-delimited and legacy one-column output. Local LLM discovery uses Ollama `/api/tags` or the OpenAI-compatible `/v1/models` endpoint. A backend without an independent machine-readable discovery command, such as Claude Code or GitHub Copilot CLI, is reported as unsupported; xangi does not fill the gap with a hard-coded model list.
+Model discovery dynamically reads the models available to the current account from each CLI's official discovery interface. It uses Codex `app-server model/list`, `cursor-agent models`, `grok models`, `opencode models`, and Agy 1.1.12 or later `agy --output-format json models`. If an older Agy explicitly rejects `--output-format`, xangi falls back to `agy models` and accepts both tab-delimited and legacy one-column output. Local LLM discovery uses Ollama `/api/tags` or the OpenAI-compatible `/v1/models` endpoint. Claude Code reads model choices from the `stream-json` initialization response without sending a prompt. When a description starts with the model name and version, Web and Discord show both. For example, choosing `Opus 5.6 (opus)` passes `opus` and does not pin the version. Other versions are selectable when the CLI lists them separately. Discovery failures do not add hard-coded choices.
 
 In the Web slash-command palette, selecting a backend for `/backend set` loads model choices from the same dynamic discovery result. Selecting a model then shows the effort choices supported by that backend/model combination. Web Project settings use the same model and effort discovery.
 
@@ -850,7 +885,7 @@ Agents select a registered workspace. Both new conversations and delegated tasks
 
 #### effort Option
 
-Effort choices are the intersection of the backend CLI range and any discovered model-specific metadata. Codex uses app-server `supportedReasoningEfforts`, GitHub Copilot uses the same metadata from its official SDK, OpenCode uses the variants returned by `models --verbose`, and Grok uses the CLI-generated model cache. When a Cursor or Antigravity model ID already includes `low`, `medium`, `high`, `xhigh`, `max`, or another standard effort, xangi offers only that value and does not send a duplicate CLI override. Cursor `auto` cannot have an effort. Claude Code has no machine-readable model catalog, so xangi displays its current CLI-wide range: `low`, `medium`, `high`, `xhigh`, and `max`.
+Effort choices are the intersection of the backend CLI range and any discovered model-specific metadata. Codex uses app-server `supportedReasoningEfforts`, GitHub Copilot uses the same metadata from its official SDK, OpenCode uses the variants returned by `models --verbose`, and Grok uses the CLI-generated model cache. When a Cursor or Antigravity model ID already includes `low`, `medium`, `high`, `xhigh`, `max`, or another standard effort, xangi offers only that value and does not send a duplicate CLI override. Cursor `auto` cannot have an effort. Claude Code uses `supportedEffortLevels` from initialization and hides effort choices for models with `supportsEffort: false`.
 
 When model-specific metadata is unavailable, xangi falls back to the backend range. Codex supports `low`, `medium`, `high`, `xhigh`, `max`, and `ultra`; OpenCode and Cursor use the superset `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`; Grok and GitHub Copilot use `low`, `medium`, `high`, `xhigh`, and `max`; and Antigravity uses `low`, `medium`, and `high`. OpenCode variant names depend on the model, provider, and user configuration, so models with verbose metadata expose only standard effort names that actually exist. Local LLM reasoning effort is separate from CLI backend effort and is configured with `/llmeffort`; xangi sends it as the top-level OpenAI-compatible `reasoning_effort` field. Supported values are `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`, and the selected endpoint must implement the value. `default` removes the channel override and falls back to `LOCAL_LLM_REASONING_EFFORT` or the provider default. Because Claude Code persistent mode requires a process restart, switching resets the session.
 
@@ -1030,7 +1065,7 @@ docker compose exec xangi claude
 
 To run Claude Code with Anthropic API-key billing, set `ANTHROPIC_API_KEY` in `.env`.
 This value is passed only to the Claude Code child process and is not part of the general safe environment whitelist.
-Set `CLAUDE_CODE_BARE=true` when you want to force API-key auth instead of OAuth/keychain auth.
+For the default Claude Code login, set `CLAUDE_CODE_BARE=true` when you want to force API-key auth instead of OAuth/keychain auth.
 Set `CLAUDE_CODE_MAX_BUDGET_USD` to cap API spend for each Claude Code print-mode run.
 
 ```env
@@ -1685,7 +1720,7 @@ Shared completion-display settings:
 | `XANGI_EXTENSIONS_FILE`         | Absolute extension registry path (normally resolved automatically)                                                             | `${DATA_DIR}/extensions.json` |
 | `XANGI_EXTENSION_DEV_MANIFESTS` | Trusted local manifests shown at `/extensions`, as a JSON array or OS path-delimited list                                      | unset                     |
 | `ANTHROPIC_API_KEY`             | Anthropic API key passed only to the Claude Code backend                                                                       | -                         |
-| `CLAUDE_CODE_BARE`              | Pass `--bare` to Claude Code and force API-key auth instead of OAuth/keychain auth                                             | `false`                   |
+| `CLAUDE_CODE_BARE`              | Pass `--bare` to the default Claude Code login and force API-key auth instead of OAuth/keychain auth                                             | `false`                   |
 | `COPILOT_PERMISSION_MODE`       | Copilot tool scope (`read-only` / `workspace-write`) when `SKIP_PERMISSIONS=false`                                             | `read-only`               |
 | `COPILOT_MAX_AI_CREDITS`        | Optional per-session AI credit limit passed to Copilot CLI (minimum 30)                                                        | -                         |
 | `CLAUDE_CODE_MAX_BUDGET_USD`    | Pass `--max-budget-usd` to Claude Code to cap API spend                                                                        | -                         |

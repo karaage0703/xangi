@@ -1,3 +1,11 @@
+import { accountDisplay, accountLabels, backendAccounts, withAccount } from './backend-accounts.js';
+import { verifyAccount } from './account-identity.js';
+import {
+  runCodexAppServer,
+  runClaudeCli,
+  jsonLines,
+  codexAppServerInput,
+} from './account-probe.js';
 import { spawn } from 'node:child_process';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { basename, join, resolve, sep } from 'node:path';
@@ -11,10 +19,6 @@ import {
   updateSessionProviderMetadata,
 } from './sessions.js';
 
-const TIMEOUT_MS = 5000;
-// claude CLI ships a larger Node bundle than codex, so allow more headroom for cold start
-// (a warm call round-trips get_usage in ~1.8s, but first-run JIT/module load can be slower).
-const CLAUDE_TIMEOUT_MS = 10_000;
 const AGY_USAGE_TIMEOUT_MS = 10_000;
 const CACHE_MS = 30_000;
 const ANTIGRAVITY_CACHE_MS = 60_000;
@@ -41,7 +45,14 @@ export interface AccountUsageResponse {
 }
 
 export interface AccountUsageProvider {
-  id: 'codex' | 'antigravity' | 'github-copilot' | 'claude-code';
+  id:
+    | 'codex'
+    | 'antigravity'
+    | 'github-copilot'
+    | 'claude-code'
+    | `codex:${string}`
+    | `claude-code:${string}`;
+  unavailable?: boolean;
   label: string;
   sourceUpdatedAt?: string;
   sourceType?: 'live' | 'snapshot';
@@ -71,105 +82,6 @@ interface AntigravityStatusPayload {
 }
 
 type CommandRunner = (input: string, done: (stdout: string) => boolean) => Promise<string>;
-
-function runJsonLinesProbe(
-  command: string,
-  args: string[],
-  label: string,
-  timeoutMs: number,
-  input: string,
-  done: (stdout: string) => boolean
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const env = getSafeEnv();
-    const child = spawn(configuredBackendCommand(command, env), args, {
-      env,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      child.kill();
-      if (error) reject(error);
-      else resolve(stdout);
-    };
-    const timer = setTimeout(() => finish(new Error(`${label} timed out`)), timeoutMs);
-    child.stdout.setEncoding('utf8');
-    child.stderr.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
-      stdout += chunk;
-      if (done(stdout)) finish();
-    });
-    child.stderr.on('data', (chunk: string) => (stderr += chunk));
-    child.on('error', (error) => finish(error));
-    child.on('close', (code) => {
-      if (!settled)
-        finish(code === 0 ? undefined : new Error(stderr.trim() || `${command} exited ${code}`));
-    });
-    child.stdin.on('error', () => undefined);
-    child.stdin.write(input);
-  });
-}
-
-function runCodexAppServer(input: string, done: (stdout: string) => boolean): Promise<string> {
-  return runJsonLinesProbe('codex', ['app-server'], 'Codex usage probe', TIMEOUT_MS, input, done);
-}
-
-function runClaudeCli(input: string, done: (stdout: string) => boolean): Promise<string> {
-  return runJsonLinesProbe(
-    'claude',
-    [
-      '-p',
-      '--input-format',
-      'stream-json',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      // 枠の取得だけが目的なので、MCPサーバの起動とセッション記録は行わない
-      '--strict-mcp-config',
-      '--no-session-persistence',
-    ],
-    'Claude usage probe',
-    CLAUDE_TIMEOUT_MS,
-    input,
-    done
-  );
-}
-
-function jsonLines(output: string): unknown[] {
-  return output.split('\n').flatMap((line) => {
-    try {
-      return line.trim() ? [JSON.parse(line)] : [];
-    } catch {
-      return [];
-    }
-  });
-}
-
-function codexAppServerInput(request: Record<string, unknown>): string {
-  return `${[
-    {
-      method: 'initialize',
-      id: 1,
-      params: {
-        clientInfo: {
-          name: 'xangi-usage-monitor',
-          title: 'xangi usage monitor',
-          version: '0.1.0',
-        },
-        capabilities: { experimentalApi: true },
-      },
-    },
-    { method: 'initialized', params: {} },
-    request,
-  ]
-    .map((value) => JSON.stringify(value))
-    .join('\n')}\n`;
-}
 
 export function parseCodexRateLimits(output: string): AccountUsageGroup[] {
   const envelope = jsonLines(output).find((value) => (value as { id?: number }).id === 3) as
@@ -288,7 +200,7 @@ function parseCodexResume(output: string): { codexHome: string; path: string } |
     : undefined;
 }
 
-const usageCache = new Map<boolean, AccountUsageResponse>();
+const usageCache = new Map<string, AccountUsageResponse>();
 
 export function parseCopilotQuota(result: unknown, now = Date.now()): AccountUsageGroup[] {
   const snapshots = (result as { quotaSnapshots?: Record<string, Record<string, unknown>> })
@@ -887,11 +799,19 @@ export async function readClaudeUsage(
   };
 }
 
-const usageInFlight = new Map<boolean, Promise<AccountUsageResponse>>();
+function usageKey() {
+  return JSON.stringify([
+    Boolean(antigravityApiKey()),
+    process.env.XANGI_ACCOUNTS,
+    process.env.XANGI_ACCOUNT_LABELS,
+    process.env.CODEX_HOME,
+  ]);
+}
+const usageInFlight = new Map<string, Promise<AccountUsageResponse>>();
 export function readAccountUsage(
   ...args: Parameters<typeof fetchAccountUsage>
 ): Promise<AccountUsageResponse> {
-  const apiKeyMode = Boolean(antigravityApiKey());
+  const apiKeyMode = usageKey();
   let pending = usageInFlight.get(apiKeyMode);
   if (!pending) {
     pending = fetchAccountUsage(...args).finally(() => usageInFlight.delete(apiKeyMode));
@@ -908,7 +828,7 @@ async function fetchAccountUsage(
     readClaudeUsage,
   ]
 ): Promise<AccountUsageResponse> {
-  const apiKeyMode = Boolean(antigravityApiKey());
+  const apiKeyMode = usageKey();
   const cached = usageCache.get(apiKeyMode);
   if (cached && Date.now() - Date.parse(cached.updatedAt) < CACHE_MS) return cached;
   const input = codexAppServerInput({ method: 'account/rateLimits/read', id: 3 });
@@ -927,10 +847,38 @@ async function fetchAccountUsage(
       groups,
     };
   };
+  const profiles = backendAccounts();
+  const named: AccountUsageProvider[] = [];
+  // Limit simultaneous CLI launches even when many accounts are configured.
+  async function worker() {
+    for (let profile = profiles.shift(); profile; profile = profiles.shift()) {
+      const { backend, id } = profile;
+      const key = (backend + ':' + id) as AccountUsageProvider['id'];
+      const label =
+        (backend === 'codex' ? 'Codex' : 'Claude Code') + ' [' + accountDisplay(backend, id) + ']';
+      try {
+        await verifyAccount(profile);
+        const provider = await withAccount(backend, id, () =>
+          backend === 'codex' ? codexReader() : readClaudeUsage()
+        );
+        named.push({ ...provider, id: key, label });
+      } catch {
+        named.push({ id: key, label, groups: [], unavailable: true });
+      }
+    }
+  }
+  const workers = Promise.all([worker(), worker()]);
   const results = await Promise.allSettled([codexReader(), ...readers.map((reader) => reader())]);
+  await workers;
   const providers = results.flatMap((result) =>
     result.status === 'fulfilled' ? [result.value] : []
   );
+  const labels = accountLabels();
+  for (const [index, provider] of providers.entries()) {
+    const label = labels[provider.id + ':default'];
+    if (label) providers[index] = { ...provider, label: provider.label + ' [' + label + ']' };
+  }
+  providers.push(...named.sort((a, b) => a.id.localeCompare(b.id)));
   if (!providers.length) {
     if (cached) return { ...cached, stale: true };
     throw new Error('No supported provider returned account usage');

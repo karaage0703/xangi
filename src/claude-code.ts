@@ -1,3 +1,4 @@
+import { hasNamedClaudeAccount } from './backend-accounts.js';
 import { privacyConsole as console } from './privacy-console.js';
 import { ProviderModels, observeClaudeModel } from './provider-model.js';
 import type { RunOptions, RunResult, StreamCallbacks } from './agent-runner.js';
@@ -107,7 +108,7 @@ export class ClaudeCodeRunner extends CliRunnerBase {
       args.push('--verbose');
     }
 
-    if (this.bare) {
+    if (this.bare && !hasNamedClaudeAccount()) {
       args.push('--bare');
     }
 
@@ -144,7 +145,7 @@ export class ClaudeCodeRunner extends CliRunnerBase {
 
   protected buildEnv(channelId?: string): NodeJS.ProcessEnv {
     const env = super.buildEnv(channelId);
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (!env.CLAUDE_CONFIG_DIR && process.env.ANTHROPIC_API_KEY) {
       env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
     }
     return env;

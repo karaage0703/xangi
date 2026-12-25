@@ -1,3 +1,5 @@
+import { verifyAccount } from './account-identity.js';
+import { withAccount, accountProfile, currentAccountId } from './backend-accounts.js';
 import { refreshAgyContext } from './antigravity-context.js';
 import { cancelTeamDelegation } from './team-delegation.js';
 import { secretFilterFromEnv, withSecretAIWarning } from './secret-filter.js';
@@ -166,6 +168,7 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     const defaultWorkdir = canonicalizeWorkdir(this.config.agent.config.workdir ?? process.cwd());
     const requestedWorkdir = canonicalizeWorkdir(workdir ?? defaultWorkdir);
     if (!channelId) {
+      if (resolved.account) throw new Error('アカウント指定にはチャンネルが必要です');
       if (requestedWorkdir !== defaultWorkdir) {
         throw new Error('A channelId is required when running in a non-default workspace');
       }
@@ -200,6 +203,8 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     // 既存のチャンネルランナーを破棄
     this.destroyChannelRunner(channelId);
 
+    // A previously shared persistent Claude process must not survive a round trip through another account.
+    if (resolved.account) this.initializedDefaultRunner?.destroy?.(channelId);
     // 新しいランナーを作成
     const runner = this.createRunnerFor(resolved, runnerPlatform, requestedWorkdir, secret);
     this.attachTimeoutBubble(runner);
@@ -250,7 +255,7 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
   }
 
   private makeKey(resolved: ResolvedBackend): string {
-    return `${resolved.backend}:${resolved.model ?? 'default'}:${resolved.effort ?? 'default'}`;
+    return `${resolved.backend}:${resolved.account ?? 'default'}:${resolved.model ?? 'default'}:${resolved.effort ?? 'default'}`;
   }
 
   private destroyChannelRunner(channelId: string): void {
@@ -297,7 +302,9 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     if (runOptions?.runnerKey) this.activeChannelRunners.set(runOptions.runnerKey, runner);
     try {
       const rawResult = await withPrivateDiagnostics(Boolean(runOptions?.secret), () =>
-        runner.run(enrichedPrompt, runOptions)
+        withAccount(resolved.backend, resolved.account, () =>
+          runner.run(enrichedPrompt, runOptions)
+        )
       );
       const result = filterRunResult(rawResult, filter);
       this.recordResolvedBackend(runOptions, resolved, result);
@@ -398,7 +405,9 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     try {
       runOptions?.signal?.throwIfAborted();
       const rawResult = await withPrivateDiagnostics(Boolean(runOptions?.secret), () =>
-        runner.runStream(enrichedPrompt, guarded.callbacks, runOptions)
+        withAccount(resolved.backend, resolved.account, () =>
+          runner.runStream(enrichedPrompt, guarded.callbacks, runOptions)
+        )
       );
       const result = guarded.finish(rawResult);
       this.recordResolvedBackend(runOptions, resolved, result);
@@ -456,6 +465,10 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     const entry = options?.appSessionId ? getSessionEntry(options.appSessionId) : undefined;
     if (agent && entry?.platform !== 'web' && agent.prompt)
       prompt = `<agent-instructions>\n${agent.prompt}\n</agent-instructions>\n\n${prompt}`;
+    if (resolved.account) {
+      const profile = accountProfile(resolved.backend, resolved.account)!;
+      if (profile.fingerprint) await verifyAccount(profile);
+    }
     const runner = this.getRunner(
       options?.runnerKey ?? channelId,
       resolved,
@@ -494,6 +507,7 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
     const execution: ModelExecution = {
       turnId: randomUUID(),
       backend: resolved.backend,
+      account: resolved.account,
       configuredModel,
       configuredEffort,
       effortSource: configuredEffort ? 'configuration' : undefined,
@@ -521,6 +535,7 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
   ): Promise<void> {
     if (execution.backend === 'codex' && result?.sessionId && !options?.secret) {
       const evidence = await readCodexTurnEvidence({
+        codexHome: accountProfile(execution.backend, execution.account)?.home,
         providerSessionId: result.sessionId,
         cwd: options?.workdir ?? this.workdir,
         startedAt: execution.startedAt,
@@ -628,7 +643,9 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
         storedModel === resolved.model &&
         storedEffort === resolved.effort);
     const matchesResolvedConfiguration =
-      backendConfigurationMatches && (!storedWorkdir || storedWorkdir === requestedWorkdir);
+      currentAccountId(resolved.backend, entry?.agent?.account) === resolved.account &&
+      backendConfigurationMatches &&
+      (!storedWorkdir || storedWorkdir === requestedWorkdir);
     if (matchesResolvedConfiguration) return options;
 
     console.warn(
@@ -678,7 +695,8 @@ export class DynamicRunnerManager extends EventEmitter implements AgentRunner {
       resolved.backend,
       resolved.model,
       resolved.effort,
-      result.sessionMode
+      result.sessionMode,
+      resolved.account
     );
     if (result.usage) addSessionTokenUsage(options.appSessionId, result.usage);
   }

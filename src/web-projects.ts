@@ -35,6 +35,7 @@ export interface WebProject {
   id: string;
   name: string;
   prompt: string;
+  account?: string;
   backend?: AgentBackend;
   model?: string;
   effort?: EffortLevel;

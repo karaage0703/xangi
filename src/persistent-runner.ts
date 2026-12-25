@@ -1,3 +1,4 @@
+import { hasNamedClaudeAccount } from './backend-accounts.js';
 import { StringDecoder } from 'node:string_decoder';
 import { ProviderModels, observeClaudeModel } from './provider-model.js';
 import { spawn, ChildProcess } from 'child_process';
@@ -138,7 +139,7 @@ export class PersistentRunner extends EventEmitter implements AgentRunner {
       '--verbose',
     ];
 
-    if (this.bare) {
+    if (this.bare && !hasNamedClaudeAccount()) {
       args.push('--bare');
     }
 
@@ -276,7 +277,7 @@ export class PersistentRunner extends EventEmitter implements AgentRunner {
 
   private buildEnv(): NodeJS.ProcessEnv {
     const env = buildCliEnv(this.channelId, this.platform, this.workdir);
-    if (process.env.ANTHROPIC_API_KEY) {
+    if (!env.CLAUDE_CONFIG_DIR && process.env.ANTHROPIC_API_KEY) {
       env.ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
     }
     return env;

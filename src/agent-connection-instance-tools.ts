@@ -4,6 +4,7 @@ import type { EventEmitter } from 'node:events';
 import { ValidationError } from './errors.js';
 
 export type InstanceTool =
+  | 'remote_worker'
   | 'web_status'
   | 'extension_registry'
   | 'extension_runtime'
@@ -13,11 +14,13 @@ export type InstanceTool =
 
 export type InstanceToolHandler = (
   command: InstanceTool,
-  flags: Record<string, string>
+  flags: Record<string, string>,
+  connectionId?: string
 ) => Promise<string>;
 
 export function isInstanceTool(command: unknown): command is InstanceTool {
   return (
+    command === 'remote_worker' ||
     command === 'web_status' ||
     command === 'extension_registry' ||
     command === 'extension_runtime' ||
@@ -88,7 +91,8 @@ export function createParentInstanceToolClient(ipc: ParentIpc = process): Instan
 export function attachParentInstanceToolHandler(
   child: ChildProcess,
   execute: InstanceToolHandler,
-  stopping: () => boolean
+  stopping: () => boolean,
+  connectionId?: string
 ): void {
   const receive = async (message: unknown) => {
     if (!child.connected || !message || typeof message !== 'object') return;
@@ -105,7 +109,7 @@ export function attachParentInstanceToolHandler(
         Object.values(flags).some((value) => typeof value !== 'string')
       )
         throw new ValidationError('Instance tool flags must be strings');
-      reply = { result: await execute(command, flags as Record<string, string>) };
+      reply = { result: await execute(command, flags as Record<string, string>, connectionId) };
     } catch (error) {
       reply = {
         error: error instanceof Error ? error.message : 'ツール操作に失敗しました。',

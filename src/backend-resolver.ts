@@ -1,3 +1,4 @@
+import { currentAccountId, accountProfile } from './backend-accounts.js';
 import {
   assertIndividualAgentSettings,
   selectedAgentForContext,
@@ -23,6 +24,7 @@ export type LocalLlmMode = 'agent' | 'chat';
  * チャンネルごとのオーバーライド設定
  */
 export interface ChannelOverride {
+  account?: string;
   backend?: AgentBackend;
   model?: string;
   effort?: EffortLevel;
@@ -36,6 +38,7 @@ export interface ChannelOverride {
  * チャンネルごとに解決されたバックエンド設定
  */
 export interface ResolvedBackend {
+  account?: string;
   backend: AgentBackend;
   model?: string;
   effort?: EffortLevel;
@@ -97,6 +100,12 @@ export class BackendResolver {
       for (const issue of issues) {
         console.error(`[backend-resolver] CHANNEL_OVERRIDES ${issue.channelId}: ${issue.message}`);
       }
+      // Never silently replace a broken named account override with the default login.
+      if (
+        (!overrides && envOverrides.includes('"account"')) ||
+        issues.some((issue) => issue.invalidAccount)
+      )
+        throw new Error('CHANNEL_OVERRIDES のアカウント設定を確認してください');
       if (overrides) {
         for (const [channelId, override] of Object.entries(overrides)) {
           const typedOverride = override as ChannelOverride;
@@ -165,7 +174,7 @@ export class BackendResolver {
       };
     }
 
-    const override = this.channelOverrides.get(channelId);
+    const override = this.getChannelOverride(channelId);
     if (!override) {
       return {
         backend: defaultBackend,
@@ -182,6 +191,7 @@ export class BackendResolver {
     const resolvedBackend = override.backend ?? defaultBackend;
     return {
       backend: resolvedBackend,
+      account: override.account,
       model: override.model ?? (override.backend ? undefined : defaultModel),
       effort: override.effort ?? (override.backend || override.model ? undefined : defaultEffort),
       ...(resolveExtensionAgentBackend(resolvedBackend)
@@ -198,6 +208,16 @@ export class BackendResolver {
   setChannelOverride(channelId: string, override: ChannelOverride): void {
     assertIndividualAgentSettings(channelId);
     const effectiveBackend = override.backend ?? this.defaultBackend;
+    const previous = this.getChannelOverride(channelId);
+    const account =
+      override.account ?? (previous?.backend === effectiveBackend ? previous?.account : undefined);
+    if (account === 'default') {
+      override = { ...override };
+      delete override.account;
+    } else if (account !== undefined) {
+      accountProfile(effectiveBackend, account);
+      override = { ...override, backend: effectiveBackend, account };
+    }
     if (override.effort && !supportsEffort(effectiveBackend, override.effort)) {
       throw new Error(`backend '${effectiveBackend}' does not support effort '${override.effort}'`);
     }
@@ -320,7 +340,12 @@ export class BackendResolver {
    * チャンネルオーバーライドを取得
    */
   getChannelOverride(channelId: string): ChannelOverride | undefined {
-    return this.channelOverrides.get(channelId);
+    const override = this.channelOverrides.get(channelId);
+    if (!override?.account) return override;
+    return {
+      ...override,
+      account: currentAccountId(override.backend ?? this.defaultBackend, override.account),
+    };
   }
 
   /**
@@ -401,6 +426,8 @@ export class BackendResolver {
    * 現在のチャンネルオーバーライド一覧を取得（表示用）
    */
   getChannelOverrides(): Map<string, ChannelOverride> {
-    return new Map(this.channelOverrides);
+    return new Map(
+      Array.from(this.channelOverrides.keys(), (id) => [id, this.getChannelOverride(id)!])
+    );
   }
 }

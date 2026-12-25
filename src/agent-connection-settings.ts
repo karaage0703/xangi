@@ -18,7 +18,14 @@ import {
 } from './runtime-settings-command.js';
 
 type Change =
-  | { name: 'backend'; action: 'set' | 'reset'; backend?: string; model?: string; effort?: string }
+  | {
+      name: 'backend';
+      action: 'set' | 'reset';
+      backend?: string;
+      account?: string;
+      model?: string;
+      effort?: string;
+    }
   | { name: 'workspace'; action: 'set'; workspaceName: string; path: string }
   | { name: 'workspace'; action: 'use'; workspaceName: string }
   | { name: 'workspace'; action: 'reset' }
@@ -53,6 +60,7 @@ function isRequest(value: unknown): value is Request {
         request.action === 'reset' ||
         (request.action === 'set' &&
           typeof request.backend === 'string' &&
+          (request.account === undefined || typeof request.account === 'string') &&
           (request.model === undefined || typeof request.model === 'string') &&
           (request.effort === undefined || typeof request.effort === 'string'))
       );
@@ -212,6 +220,7 @@ export function attachDedicatedAgentSettingsHandler(
             action: request.action,
             scope: 'channel',
             backend: request.backend,
+            account: request.account,
             model: request.model,
             effort: request.effort,
           },
@@ -226,6 +235,7 @@ export function attachDedicatedAgentSettingsHandler(
       const settings: DedicatedAgentSettings = {
         id: updated.id,
         backend: updated.backend,
+        account: updated.account,
         model: updated.model,
         effort: updated.effort,
         localLlmMode: updated.localLlmMode,

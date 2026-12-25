@@ -165,6 +165,20 @@ describe('discord_send', () => {
     vi.unstubAllEnvs();
   });
 
+  it.each(['discord_send', 'discord_edit'])('normalizes links in %s', async (command) => {
+    vi.stubEnv('DISCORD_BOT_ID', '');
+    const text = '[📝 原稿](https://example.org/?a=1&b=2)';
+    await discordApi(command, {
+      channel: channelId,
+      ...(command === 'discord_send'
+        ? { message: text }
+        : { 'message-id': replyTo, content: text }),
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body)).content).toBe(
+      '📝 [原稿](https://example.org/?a=1&b=2)'
+    );
+  });
+
   it('sends a regular message when no reply target is provided', async () => {
     await discordApi('discord_send', { channel: channelId, message: 'Hello' });
 

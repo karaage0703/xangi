@@ -1,6 +1,6 @@
 import type { WebClient } from '@slack/web-api';
 import { registerWorkTransport, type WorkThread } from './agent-work.js';
-import { splitDiscordMessage } from './message-split.js';
+import { splitFencedMessage } from './message-split.js';
 import { getActivity } from './activity-store.js';
 import type { createSlackWorkUi } from './slack.js';
 
@@ -21,7 +21,7 @@ export function registerSlackAgentWork(
           text.replace(/^(?:応答完了|作業に失敗しました)\n\n/, '')
         )
       : undefined;
-    const chunks = splitDiscordMessage(text, 2500);
+    const chunks = splitFencedMessage(text, 2500);
     for (const [index, chunk] of chunks.entries()) {
       const last = index === chunks.length - 1;
       const response = await client.chat.postMessage({

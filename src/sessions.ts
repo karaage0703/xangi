@@ -36,6 +36,7 @@ export type SessionCloseReason =
 export type ProviderSessionMode = 'stateful' | 'stateless';
 
 export interface AgentInfo {
+  account?: string;
   backend: string; // AgentBackend (kept as string for persisted backward compatibility)
   model?: string;
   effort?: string;
@@ -595,7 +596,8 @@ export function setProviderSessionId(
   backend?: string,
   model?: string,
   effort?: string,
-  sessionMode?: ProviderSessionMode
+  sessionMode?: ProviderSessionMode,
+  account?: string
 ): void {
   const entry = data.sessions[appSessionId];
   if (!entry) return;
@@ -609,6 +611,7 @@ export function setProviderSessionId(
     backend: backend || entry.agent?.backend || 'claude-code',
     model: backend ? model : (model ?? entry.agent?.model),
     effort: backend ? effort : (effort ?? entry.agent?.effort),
+    account: backend ? account : entry.agent?.account,
     providerSessionId,
     sessionMode: sessionMode ?? entry.agent?.sessionMode,
   };

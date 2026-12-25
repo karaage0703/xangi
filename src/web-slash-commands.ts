@@ -1,3 +1,5 @@
+import { accountStatus } from './account-identity.js';
+import { accountDisplay, accountNames, withAccount, selectedAccount } from './backend-accounts.js';
 import { parseSecretCommand } from './secret.js';
 import { tokenizeCommand } from './chat-command-input.js';
 import { executeChatSettings } from './chat-command-settings.js';
@@ -35,6 +37,14 @@ export type WebCommandDefinition = ChatCommandDefinition;
 export type WebCommandOption = ChatCommandOption;
 export const WEB_COMMANDS = getChatCommands('web');
 
+// Web forms and the command palette already provide a reset-to-default option.
+export function webModelOptions(discovery?: BackendModelDiscovery) {
+  const models = discovery?.models ?? [];
+  return discovery?.backend === 'claude-code'
+    ? models.filter((model) => model.id !== 'default')
+    : models;
+}
+
 export function getWebCommandDefinitions(ctx: WebCommandContext): WebCommandDefinition[] {
   const skills = loadSkills(ctx.workdir);
   const backendChoices =
@@ -45,7 +55,7 @@ export function getWebCommandDefinitions(ctx: WebCommandContext): WebCommandDefi
   const discoveredModels = ctx.modelDiscovery?.models ?? [];
   const modelChoices = [
     { name: 'バックエンドのデフォルト', value: '--model=default' },
-    ...discoveredModels.map((model) => ({
+    ...webModelOptions(ctx.modelDiscovery).map((model) => ({
       name:
         model.displayName && model.displayName !== model.id
           ? `${model.displayName} (${model.id})`
@@ -115,6 +125,17 @@ export function getWebCommandDefinitions(ctx: WebCommandContext): WebCommandDefi
             });
           }
         }
+        const names = accountNames(ctx.selectedBackend ?? '');
+        if (names.length)
+          set.options.splice(1, 0, {
+            name: 'account',
+            description: 'アカウント',
+            type: 'string',
+            choices: names.map((name) => ({
+              name: accountDisplay(ctx.selectedBackend!, name),
+              value: '--account=' + name,
+            })),
+          });
         if (scope) set.options.push(scope);
       }
     }
@@ -214,12 +235,17 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
   const subcommand = args[0] || 'status';
   if (subcommand === 'models') {
     if (args.length > 2) throw new Error('使い方: /backend models [type]');
+    const current = ctx.appSessionId ? resolver.getChannelOverride(requireSession(ctx)) : undefined;
     return {
       kind: 'message',
-      message: await executeModelsCommand(args[1], resolver, ctx.discoverModels),
+      message: await executeModelsCommand(args[1], resolver, (b) =>
+        withAccount(b, selectedAccount(b, undefined, current), () =>
+          (ctx.discoverModels ?? discoverBackendModels)(b)
+        )
+      ),
     };
   }
-  const values: { model?: string; effort?: string; scope?: string } = {};
+  const values: { account?: string; model?: string; effort?: string; scope?: string } = {};
   const positional: string[] = [];
   for (let index = 1; index < args.length; index++) {
     const token = args[index];
@@ -228,7 +254,8 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
       continue;
     }
     const [key, inline] = token.slice(2).split('=', 2);
-    if (!['model', 'effort', 'scope'].includes(key)) throw new Error(`不明なオプション: --${key}`);
+    if (!['model', 'effort', 'scope', 'account'].includes(key))
+      throw new Error(`不明なオプション: --${key}`);
     const value = inline ?? args[++index];
     if (!value || value.startsWith('--')) throw new Error(`--${key} の値を指定してください`);
     values[key as keyof typeof values] = value;
@@ -238,7 +265,7 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
   if (subcommand === 'set') {
     if (positional.length < 1 || positional.length > 2)
       throw new Error(
-        '使い方: /backend set <type> [--model model] [--effort effort] [--scope channel|global]'
+        '使い方: /backend set <type> [--account name] [--model model] [--effort effort] [--scope channel|global]'
       );
     if (positional[1] && values.model) throw new Error('モデルは一つだけ指定してください');
     values.model ??= positional[1];
@@ -246,6 +273,7 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
     !['status', 'reset'].includes(subcommand) ||
     positional.length ||
     values.model ||
+    values.account ||
     values.effort
   ) {
     throw new Error('使い方: /backend status|models|set|reset');
@@ -253,6 +281,7 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
   if (values.model === 'default') values.model = undefined;
   if (values.effort === 'default') values.effort = undefined;
   if (values.scope === 'global') {
+    if (values.account) throw new Error('アカウントはセッション単位で指定してください');
     return {
       kind: 'message',
       message: await executeRuntimeSettingsCommand(
@@ -289,6 +318,7 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
       message: [
         '## 現在のバックエンド設定',
         `- バックエンド: \`${getBackendDisplayName(resolved.backend)}\``,
+        ...(await accountStatus(resolved.backend, resolved.account)),
         `- モデル: ${resolved.model ? `\`${resolved.model}\`` : 'デフォルト'}`,
         `- 直近の実行: ${formatModelExecution(latestModelExecution(entry), entry?.agent)}`,
         `- effort: ${resolved.effort ? `\`${resolved.effort}\`` : 'デフォルト'}`,
@@ -316,6 +346,8 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
     throw new Error(
       `利用可能なバックエンドを指定してください: ${resolver.getSelectableBackends().join(', ')}`
     );
+  if (values.account && !['codex', 'claude-code'].includes(backend))
+    throw new Error('アカウント指定非対応');
   const model = values.model;
   const effort = values.effort as EffortLevel | undefined;
 
@@ -329,7 +361,11 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
   }
 
   if (model || effort) {
-    const discovery = await (ctx.discoverModels ?? discoverBackendModels)(backend);
+    const discovery = await withAccount(
+      backend,
+      selectedAccount(backend, values.account, resolver.getChannelOverride(channelId)),
+      () => (ctx.discoverModels ?? discoverBackendModels)(backend)
+    );
     if (model && discovery.status !== 'available') {
       throw new Error(discovery.message || `${backend}のモデル一覧を取得できません`);
     }
@@ -345,10 +381,15 @@ async function handleBackend(args: string[], ctx: WebCommandContext): Promise<We
     }
   }
 
-  resolver.setChannelOverride(channelId, { backend, model, effort });
+  resolver.setChannelOverride(channelId, {
+    backend,
+    model,
+    effort,
+    ...(values.account ? { account: values.account } : {}),
+  });
   return {
     kind: 'message',
-    message: `${getBackendDisplayName(backend)}${model ? ` / ${model}` : ''}${effort ? ` / effort=${effort}` : ''} に切り替えました。次の送信から適用されます。`,
+    message: `${getBackendDisplayName(backend)}${values.account ? ' [' + values.account + ']' : ''}${model ? ` / ${model}` : ''}${effort ? ` / effort=${effort}` : ''} に切り替えました。次の送信から適用されます。`,
   };
 }
 

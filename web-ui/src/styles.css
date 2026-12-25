@@ -8111,3 +8111,83 @@ a.project-view-edit {
 .agent-avatar-preview button {
   min-height: 44px;
 }
+
+.channel-list-actions,
+.account-privacy {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.channel-list-actions {
+  justify-content: space-between;
+}
+.account-privacy {
+  margin-top: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.account-privacy input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+.monitor-login {
+  overflow-wrap: anywhere;
+}
+.monitor-usage-provider-header .monitor-login:not(:empty) {
+  font-size: 12px;
+  flex-basis: 100%;
+}
+.monitor-login:empty {
+  display: none;
+}
+#ai-accounts .secondary {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+}
+.account-settings {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--hairline);
+  font-size: var(--xangi-font-ui);
+}
+.account-settings p,
+.account-settings small {
+  color: var(--ink-secondary);
+  font-size: var(--xangi-font-caption);
+  line-height: 1.6;
+}
+.account-service {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.account-service .settings-secret-control {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  margin: 6px 0;
+}
+.account-service .settings-auth-status,
+.account-service code {
+  overflow-wrap: anywhere;
+  flex-wrap: wrap;
+}
+.account-service details {
+  margin: 6px 0;
+  padding: 0 12px;
+}
+.account-service summary {
+  cursor: pointer;
+  color: var(--accent-ink);
+}
+.account-service details code {
+  display: block;
+  background: var(--surface-muted);
+  padding: 10px;
+  user-select: all;
+}

@@ -4,6 +4,7 @@ export interface ComposableSession {
 }
 
 export interface SessionBackendSummary {
+  account?: string;
   backend: string;
   model?: string;
   effort?: string;
@@ -75,7 +76,9 @@ export function platformLabel(platform?: string): string {
 
 export function backendLabel(backend?: SessionBackendSummary): string {
   if (!backend) return '';
-  return [backend.backend, backend.model, backend.effort].filter(Boolean).join(' · ');
+  return [backend.backend, backend.account, backend.model, backend.effort]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function backendSourceLabel(source?: SessionBackendSummary['source']): string {

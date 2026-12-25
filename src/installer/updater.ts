@@ -94,7 +94,7 @@ export class Updater {
   }
 
   async update(manifestInput: unknown, options: UpdateOptions = {}): Promise<UpdateResult> {
-    const lock = await this.acquireLock();
+    const lock = await acquireUpdateLock(this.layout);
     let stagingPath: string | undefined;
 
     try {
@@ -186,24 +186,6 @@ export class Updater {
 
   private get previousLink(): string {
     return join(this.layout.appRoot, 'previous');
-  }
-
-  private async acquireLock(): Promise<() => Promise<void>> {
-    await mkdir(this.layout.appRoot, { recursive: true });
-    // Legacy files have no liveness metadata: never delete them speculatively.
-    if (await pathExists(this.layout.updateLock))
-      throw new UpdateInProgressError(this.layout.updateLock);
-    try {
-      return await lockfile.lock(this.layout.appRoot, {
-        lockfilePath: this.layout.updateLock + '.lease',
-        stale: 60_000,
-        update: 10_000,
-        retries: 0,
-      });
-    } catch (error) {
-      if (errorCode(error) === 'ELOCKED') throw new UpdateInProgressError(this.layout.updateLock);
-      throw error;
-    }
   }
 
   private async requireHealthy(): Promise<void> {
@@ -305,4 +287,23 @@ function errorCode(error: unknown): string | undefined {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export async function acquireUpdateLock(
+  layout: Pick<AppLayout, 'appRoot' | 'updateLock'>
+): Promise<() => Promise<void>> {
+  await mkdir(layout.appRoot, { recursive: true });
+  // Legacy files have no liveness metadata: never delete them speculatively.
+  if (await pathExists(layout.updateLock)) throw new UpdateInProgressError(layout.updateLock);
+  try {
+    return await lockfile.lock(layout.appRoot, {
+      lockfilePath: layout.updateLock + '.lease',
+      stale: 60_000,
+      update: 10_000,
+      retries: 0,
+    });
+  } catch (error) {
+    if (errorCode(error) === 'ELOCKED') throw new UpdateInProgressError(layout.updateLock);
+    throw error;
+  }
 }

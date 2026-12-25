@@ -12,6 +12,8 @@ USBへの書込みやserial操作は初版には含みません。対象device�
 
 ## Gateway
 
+専用Botから既存のGatewayを使う場合は、親の環境変数 `XANGI_REMOTE_WORKER_CONNECTIONS` に `接続ID:worker ID` をカンマ区切りで設定し、親を再起動します。未設定時は専用Botから利用できません。許可したworkerだけが一覧に表示され、`info` と `exec` を実行できます。worker側のworkspaceとコマンドの制限も適用されます。ペアリングとUSB一覧は親から操作します。
+
 推奨はsingle-use pairingです。Gatewayで10分有効のpair URIを発行します。
 
 ```bash

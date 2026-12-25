@@ -5,6 +5,7 @@
  * REST APIで直接Discord操作を行う。
  */
 
+import { normalizeDiscordLinks } from '../discord/masked-links.js';
 import { ValidationError } from '../errors.js';
 import { secretFilterFromEnv, withSecretAIWarning } from '../secret-filter.js';
 import { getActiveSessionId, updateSessionTitle } from '../sessions.js';
@@ -274,7 +275,7 @@ async function discordSend(
   tracker: DiscordRateLimitTracker
 ): Promise<string> {
   const channelId = flags['channel'];
-  const message = flags['message'];
+  const message = normalizeDiscordLinks(flags['message'] ?? '');
   const replyTo = flags['reply-to'];
   if (!channelId) throw new ValidationError('--channel is required');
   if (!message) throw new ValidationError('--message is required');
@@ -398,7 +399,7 @@ async function discordEdit(
     `/channels/${channelId}/messages/${messageId}`,
     {
       method: 'PATCH',
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ content: normalizeDiscordLinks(content) }),
     },
     tracker
   );

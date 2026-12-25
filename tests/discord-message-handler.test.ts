@@ -266,6 +266,24 @@ describe('processPrompt error completion', () => {
 });
 
 describe('sendDiscordCompletedResult', () => {
+  it('moves emoji outside masked links in the initial edit and split followup', async () => {
+    process.env.DISCORD_SPLIT_SEND_DELAY_MS = '0';
+    const edit = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn().mockResolvedValue({ id: 'followup' });
+    const input = '**[📝 原稿](https://example.com/ui?review=a&mode=diff)**';
+    const expected = '**📝 [原稿](https://example.com/ui?review=a&mode=diff)**';
+    const padding = 'x'.repeat(1820);
+
+    await sendDiscordCompletedResult({
+      replyMessage: { id: 'initial-message', edit } as never,
+      outputChannel: { send } as never,
+      messageParts: [[input, padding, input].join('\n')],
+    });
+
+    expect.soft(edit.mock.calls[0][0].content).toBe(expected + '\n' + padding);
+    expect(send).toHaveBeenCalledWith(expected);
+  });
+
   it('keeps a split fenced code block valid in every Discord message', async () => {
     process.env.DISCORD_SPLIT_SEND_DELAY_MS = '0';
     const edit = vi.fn().mockResolvedValue(undefined);

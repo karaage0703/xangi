@@ -1,3 +1,4 @@
+import { AIAccounts } from './AIAccounts';
 import { ApplyBadge } from './ApplyBadge';
 import { RestartGuidance } from './RestartGuidance';
 import { ConfiguredChannels } from './ConfiguredChannels';
@@ -235,7 +236,11 @@ export function Settings() {
       if (loading || workspacesLoading) return;
       const id = window.location.hash.slice(1);
       const section = document.getElementById(id);
-      if (!section?.matches('.settings-content :is(.settings-card, .settings-startup-section)'))
+      if (
+        !section?.matches(
+          '.settings-content :is(.settings-card, .settings-startup-section, #ai-accounts)'
+        )
+      )
         return;
       section.scrollIntoView({ block: 'start' });
       const target =
@@ -533,6 +538,8 @@ export function Settings() {
                 <a href="#workspaces">ワークスペース</a>
                 <a href="#agents">エージェント</a>
                 <a href="#teams">チーム</a>
+                <a href="#channels">チャンネル</a>
+                <a href="#ai-accounts">AIアカウント</a>
                 <a href="#connections">接続とAPIキー</a>
                 {startupGroups.length > 0 && <a href="#startup">起動設定</a>}
               </>
@@ -738,6 +745,8 @@ export function Settings() {
               </div>
               <ConfiguredChannels
                 key={platform}
+                reload={loadChannels}
+                reloading={channelsLoading}
                 platform={platform}
                 onSelect={(channel) => {
                   setChannels((current) =>
@@ -752,17 +761,7 @@ export function Settings() {
                   );
                 }}
               />
-              <div className="settings-channel-status" aria-live="polite">
-                {channelsStatus ? <span>{channelsStatus}</span> : <span />}
-                <button
-                  type="button"
-                  className="secondary"
-                  onClick={loadChannels}
-                  disabled={channelsLoading}
-                >
-                  {channelsLoading ? '読み込み中…' : '一覧を再読み込み'}
-                </button>
-              </div>
+              {channelsStatus && <p role="status">{channelsStatus}</p>}
               {channelId && channelSettings && !channelSettingsLoading && (
                 <ChannelBackendSettings
                   key={`${platform}:${channelId}`}
@@ -951,6 +950,7 @@ export function Settings() {
                   {updateError}
                 </p>
               )}
+              <AIAccounts />
               <div className="settings-connection-groups">
                 {connectionGroups.map((group) => (
                   <div key={group.label}>
