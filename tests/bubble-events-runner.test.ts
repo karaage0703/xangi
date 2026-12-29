@@ -484,6 +484,38 @@ describe('runWithBubbleEvents', () => {
     expect(activity?.history[1]?.summary).toBe('応答中: abc');
   });
 
+  it('keeps activity previews on code point boundaries', async () => {
+    const { startActivity, updateActivityText, getActivity } =
+      await import('../src/activity-store.js');
+    const ctx = {
+      threadId: 'web:unicode-preview',
+      turnId: 'unicode',
+      platform: 'web' as const,
+    };
+    const examples = [
+      ['a'.repeat(78) + '😀x', 'a'.repeat(78) + '…'],
+      ['a'.repeat(77) + '😀xy', 'a'.repeat(77) + '😀…'],
+      ['a'.repeat(78) + '😀', 'a'.repeat(78) + '😀'],
+      ['😀' + 'a'.repeat(100), '😀' + 'a'.repeat(77) + '…'],
+      [' \nhello\tworld ', 'hello world'],
+      ['-1000000', '-1000000'],
+      ['999999 1000000 1000001', '999999 1000000 1000001'],
+      ['z'.repeat(10000), 'z'.repeat(79) + '…'],
+    ];
+    for (const [userText, expected] of examples) {
+      startActivity({ ...ctx, userText });
+      expect(getActivity(ctx.threadId)?.userTextPreview).toBe(expected);
+    }
+
+    startActivity(ctx);
+    updateActivityText(ctx, 'b'.repeat(118) + '😀x');
+    expect(getActivity(ctx.threadId)?.textPreview).toBe('b'.repeat(118) + '…');
+    updateActivityText(ctx, 'b'.repeat(418) + '😀x');
+    expect(getActivity(ctx.threadId)?.history.at(-1)?.summary).toBe(
+      `応答中: ${'b'.repeat(418)}…`
+    );
+  });
+
   it('publishes turn.aborted (not agent.error) when the runner reports cancel via onError', async () => {
     const { runWithBubbleEvents } = await import('../src/bubble-events-runner.js');
     const runner = new FakeRunner(async (_p, cb) => {
