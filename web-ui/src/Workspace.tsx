@@ -1,4 +1,4 @@
-import { HtmlArtifact } from './MessageContent';
+import { copyText, HtmlArtifact } from './MessageContent';
 import {
   type CSSProperties,
   lazy,
@@ -112,6 +112,52 @@ function markdownBody(content: string): string {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '');
 }
 
+function absolutePath(root: string, file: string) {
+  if (/^[A-Za-z]:\\|^\\\\/.test(root)) {
+    return root.replace(/\\$/, '') + '\\' + file.replaceAll('/', '\\');
+  }
+  return root.replace(/\/$/, '') + '/' + file;
+}
+
+function PathLine({ path, file }: { path: string; file?: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const [result, setResult] = useState('');
+  const label = file ? 'ファイルの絶対パス' : 'ワークスペースの絶対パス';
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(''), 2500);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+
+  async function copy() {
+    const copied = await copyText(path).catch(() => false);
+    setResult(copied ? 'コピー済' : '失敗');
+    if (!copied) setExpanded(true);
+  }
+
+  return (
+    <div className="workspace-path">
+      <button
+        type="button"
+        title={path}
+        aria-expanded={expanded}
+        aria-label={label + (expanded ? 'を閉じる' : 'を表示')}
+        onClick={() => setExpanded(!expanded)}
+      >
+        {expanded ? path : (file ?? path)}
+      </button>
+      <button
+        type="button"
+        title={label + 'をコピー'}
+        aria-label={label + 'をコピー'}
+        onClick={copy}
+      >
+        <span role="status">{result || 'コピー'}</span>
+      </button>
+    </div>
+  );
+}
+
 export function Workspace() {
   const initialWorkspaceId =
     new URLSearchParams(window.location.search).get('workspaceId') || 'default';
@@ -166,6 +212,7 @@ export function Workspace() {
         const result = await getJson<WorkspaceDirectory>(
           `/api/workspace/entries?path=${encodePath(path)}&workspaceId=${encodeURIComponent(workspaceId)}`
         );
+        if (selectionSnapshot.current.workspaceId !== workspaceId) return;
         setDirectory(result);
       } catch (error) {
         setMessage(error instanceof Error ? error.message : String(error));
@@ -188,6 +235,7 @@ export function Workspace() {
         const file = await getJson<WorkspaceFile>(
           `/api/workspace/file?path=${encodePath(path)}&workspaceId=${encodeURIComponent(workspaceId)}`
         );
+        if (selectionSnapshot.current.workspaceId !== workspaceId) return;
         setSelected(file);
         setDraft(file.content);
         setMode(line ? 'edit' : /\.(?:md|html?)$/i.test(file.path) ? 'preview' : 'edit');
@@ -232,6 +280,11 @@ export function Workspace() {
       const file = await getJson<WorkspaceFile>(
         `/api/workspace/file?path=${encodePath(selected.path)}&workspaceId=${encodeURIComponent(workspaceId)}`
       );
+      if (
+        selectionSnapshot.current.workspaceId !== workspaceId ||
+        selectionSnapshot.current.path !== selected.path
+      )
+        return;
       setSelected(file);
       setDraft(file.content);
       setSaveState('idle');
@@ -329,6 +382,8 @@ export function Workspace() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [saveFile]);
 
+  const root = workspaces.find((item) => item.id === workspaceId)?.path;
+  const filePath = root && selected ? absolutePath(root, selected.path) : undefined;
   const breadcrumbs = useMemo(() => pathSegments(directory.path), [directory.path]);
   const availableTags = useMemo(
     () =>
@@ -382,32 +437,37 @@ export function Workspace() {
         >
           ☰
         </button>
-        <label className="workspace-location">
-          <span>ワークスペース</span>
-          <select
-            aria-label="ワークスペース"
-            value={workspaceId}
-            onChange={(event) => {
-              if (dirtyRef.current) {
-                setMessage('ワークスペースを切り替える前に、変更を保存するか再読込してください。');
-                return;
-              }
-              setWorkspaceId(event.target.value);
-              setSelected(undefined);
-              setDraft('');
-              setDirectory({ path: '', parent: null, entries: [] });
-              setMobilePane('files');
-              setSaveState('idle');
-              setTagFilter('');
-            }}
-          >
-            {workspaces.map((workspace) => (
-              <option key={workspace.id} value={workspace.id}>
-                {workspace.name}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="workspace-location-group">
+          <label className="workspace-location">
+            <span>ワークスペース</span>
+            <select
+              aria-label="ワークスペース"
+              value={workspaceId}
+              onChange={(event) => {
+                if (dirtyRef.current) {
+                  setMessage(
+                    'ワークスペースを切り替える前に、変更を保存するか再読込してください。'
+                  );
+                  return;
+                }
+                setWorkspaceId(event.target.value);
+                setSelected(undefined);
+                setDraft('');
+                setDirectory({ path: '', parent: null, entries: [] });
+                setMobilePane('files');
+                setSaveState('idle');
+                setTagFilter('');
+              }}
+            >
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          {root && <PathLine key={root} path={root} />}
+        </div>
       </header>
 
       <section
@@ -610,7 +670,11 @@ export function Workspace() {
                   ← ファイル一覧
                 </button>
                 <div className="workspace-editor-file">
-                  <strong>{selected.path}</strong>
+                  {filePath ? (
+                    <PathLine key={filePath} path={filePath} file={selected.path} />
+                  ) : (
+                    <strong>{selected.path}</strong>
+                  )}
                   <small>
                     {fileSize(selected.size)} · {new Date(selected.mtimeMs).toLocaleString()}
                   </small>

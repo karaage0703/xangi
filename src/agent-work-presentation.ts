@@ -19,14 +19,16 @@ export interface AgentWorkPresentation {
   teamName?: string;
 }
 
-export function formatAgentWork(
-  task: string,
-  agentName: string,
-  presentation?: AgentWorkPresentation
-): { title: string; text: string } {
-  const assignment = stripUserPromptHookContexts(
-    stripPromptMetadata(presentation?.assignment ?? task)
-  ).trim();
+function workAssignment(task: string, presentation?: AgentWorkPresentation): string {
+  return stripUserPromptHookContexts(stripPromptMetadata(presentation?.assignment ?? task)).trim();
+}
+
+export function agentWorkTitle(task: string, presentation?: AgentWorkPresentation): string {
+  const assignment = workAssignment(task, presentation);
+  return assignmentTitle(assignment);
+}
+
+function assignmentTitle(assignment: string): string {
   const firstSentence = (assignment.split(/[\n。！？]/u)[0] || '依頼された作業')
     .replace(/^\s*(?:#{1,6}\s+|[-*]\s+|\d+[.)]\s+)/u, '')
     .replace(/https?:\/\/\S+/gu, '')
@@ -34,7 +36,16 @@ export function formatAgentWork(
     .replace(/\s+/gu, ' ')
     .trim();
   const chars = Array.from(firstSentence || '依頼された作業');
-  const title = chars.length > 36 ? `${chars.slice(0, 35).join('')}…` : chars.join('');
+  return chars.length > 36 ? `${chars.slice(0, 35).join('')}…` : chars.join('');
+}
+
+export function formatAgentWork(
+  task: string,
+  agentName: string,
+  presentation?: AgentWorkPresentation
+): { title: string; text: string } {
+  const assignment = workAssignment(task, presentation);
+  const title = assignmentTitle(assignment);
   // Keep code/structured multiline requests intact; prose becomes one sentence per bullet.
   const details = assignment.includes('```')
     ? assignment

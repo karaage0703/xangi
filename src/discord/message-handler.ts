@@ -1019,6 +1019,7 @@ export interface DiscordRemoteInput {
 }
 
 export interface DiscordRemoteInputBridge {
+  showAgentReview?(contextKey: string): (completed: boolean) => void;
   /** Capture first-thread eligibility before the shared Web turn starts. */
   prepareSessionTitle?(input: {
     appSessionId: string;
@@ -1360,6 +1361,34 @@ export function registerDiscordMessageHandlers(deps: MessageHandlerDeps): Discor
   });
 
   return {
+    showAgentReview(contextKey) {
+      // Status I/O must never hold up the review or the next turn.
+      let finished = false;
+      const started = Math.floor(Date.now() / 1000);
+      const status = client.channels
+        .fetch(contextKey)
+        .then(async (channel) => {
+          if (finished || !channel || !('send' in channel) || typeof channel.send !== 'function')
+            return;
+          return channel.send({
+            content: `🔒 子エージェントの成果をレビュー中です（<t:${started}:R>に開始）。\nこの会話の次の処理はレビュー後に始まります。追加の投稿は「完了後に送信」で予約できます。`,
+            allowedMentions: { parse: [] },
+          });
+        })
+        .catch((error) => console.error('[discord] Failed to show review status:', error));
+      return (completed) => {
+        finished = true;
+        void status
+          .then(async (message) =>
+            message?.edit(
+              completed
+                ? '🔓 子エージェントの成果レビューが完了しました。'
+                : '🔓 子エージェントの成果レビューは完了せずに終了しました。'
+            )
+          )
+          .catch((error) => console.error('[discord] Failed to end review status:', error));
+      };
+    },
     async prepareSessionTitle({ appSessionId, prefixTitle }) {
       const entry = getSessionEntry(appSessionId);
       if (!entry || entry.platform !== 'discord') return;

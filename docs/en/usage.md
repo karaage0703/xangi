@@ -74,6 +74,10 @@ Message queuing, conversation boundaries, and media handling vary by platform.
 
 In Discord and Slack, additional posts during processing receive only a “完了後に送信” (send after completion) button. The author can opt in within 15 minutes to process that post, including attachments, after the current turn. Multiple posts run one at a time in button-click order. After selection, the button changes to “予約をキャンセル” (cancel reservation), allowing the author to cancel each waiting post individually; use the processing message's `Stop` button after execution starts. If the conversation is already idle when the send button is clicked, processing starts immediately.
 
+When the parent automatically reviews child agent results, Discord shows 🔒 in the original conversation and updates the same post to 🔓 when the review ends. If the parent turn has ended, a child running separately does not block new requests.
+
+Discord shows the reason at the time of queuing (such as a child agent result review) and how long ago you queued the post. For waits of at least one second, the start and completion messages retain the wait duration.
+
 Reservations are held in memory and expire on restart. They use the original post's content; cancel and repost to send edited content. Failed processing is not automatically retried.
 
 Discord threads and Slack threads are handled as separate sessions.
@@ -1803,6 +1807,8 @@ For Web Project settings, see [Shared projects and agents](#shared-projects-and-
 
 The same server exposes a browser/editor for the configured `WORKSPACE_PATH` at `http://localhost:<WEB_CHAT_PORT>/workspace`. It browses directories and edits files up to 1 MiB, including Markdown, text, JSON/JSONL/YAML/TOML, common C/C++, Rust, Go, Astro, Vue, Svelte, and Sass-family source formats, plus logs, diffs, patches, TSV, and CFG files. Relative file links in Markdown previews resolve from the document’s folder and retain the selected workspace. Markdown can switch between editing and preview, and `Ctrl/Cmd+S` saves. Choose the workspace in the labeled top bar. The `表示` menu provides sorting by name or modification time and filtering by Markdown frontmatter `tags`. In the two-column layout, including on iPad, use the same top-bar `☰` button as Chat to hide or show the file list without losing edits or its width. The file list width can be changed with dragging or arrow keys; on phones, the file list and editor switch as full-screen views. Text-file references in Web Chat answers open this screen through `/workspace?path=...`; a `:12` or `#L12` location opens edit mode and selects that line. Edit mode shows line numbers by default. The `行番号` (line numbers) checkbox in the header toggles them and remembers the preference in the same browser. With line numbers enabled, long lines scroll horizontally instead of wrapping; disabling them restores wrapping. Markdown and HTML previews do not show line numbers. The `Open raw` header action keeps the direct-file response available. `MEDIA:` inside fenced or inline code remains explanatory text instead of becoming media.
 
+The Files view shows the absolute workspace path and Copy button beside the workspace selector, including on phones. Tap the path or the name of the open file to reveal its full absolute path. The adjacent Copy button copies the entire absolute path even when the display is truncated.
+
 Set `WORKSPACE_BROWSER_EXCLUDE=logs,skills,hooks,tmp/web-uploads` to hide directories from the list by exact workspace-relative path. `hooks` matches only the root directory (`src/hooks` remains visible); a trailing `/` is optional. Unset or empty means no exclusions. The list shows the number of directories hidden by settings. Direct links still allow viewing and editing. Changes apply to all workspaces after restart.
 
 Chat, Files, Schedules, Monitor, and Extensions share one navigation shell. It uses a left rail on desktop and bottom navigation on mobile, where Monitor, Extensions, and Display are available from More. The system, light, or dark choice is stored in the browser.
@@ -2450,6 +2456,8 @@ LINE and Telegram child completion also resumes through the shared conversation 
 The host periodically checks running work and undelivered terminal results without LLM polling turns. Slack messages target the original channel and thread. Busy parents are checked again on the next tick. Delivery has at most three attempts including the initial attempt; after exhaustion, a direct result/error notice is attempted once without an LLM. Failed notices remain visible in logs and the run record. Attempt counts and progress timestamps survive restart.
 
 Set `AGENT_PARENT_CHECK_INTERVAL_MS` (default 30000) for checks/retries and `AGENT_PARENT_PROGRESS_INTERVAL_MS` (default 180000) for running-work notices in `.env`. Both accept integers from 1000 to 86400000 milliseconds and require restart. Notices are sent on check ticks, so timing is rounded up to a check interval. Reports describe running/queued state and elapsed time, without inventing a completion percentage.
+
+On Discord, the parent reply lists each child agent (including Team members), assignment, outcome and elapsed time. Each duration runs from execution start to finish, excluding queue time and subsequent parent review. Assignment titles link to work threads when available. Set `COMPLETION_SHOW_ELAPSED=false` to hide the list.
 
 See [Child agent status checks and result delivery](design.md#child-agent-status-checks-and-result-delivery).
 

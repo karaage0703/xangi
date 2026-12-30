@@ -38,6 +38,35 @@ function setup() {
 afterEach(() => vi.useRealTimers());
 
 describe('Discord pending messages', () => {
+  it('shows the review at reservation time and freezes wait duration when processing starts', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1700000000000);
+    const { offer, handle } = setup();
+    const release = reserveConversation('thread', 'agent-completion')!;
+    try {
+      const block = deferred();
+      const post = await offer(vi.fn(() => block.promise));
+      expect(post.send.mock.calls[0][0].content).toContain('子エージェントの成果をレビュー中');
+      await vi.advanceTimersByTimeAsync(60000);
+      await handle(post.click('send'));
+      const queued = post.reply.edit.mock.calls.at(-1)![0].content;
+      expect(queued).toContain('子エージェントの成果レビュー待ち');
+      expect(queued).toContain('<t:1700000060:R>');
+      await vi.advanceTimersByTimeAsync(305000);
+      release();
+      await flush();
+      expect(post.reply.edit.mock.calls.at(-1)![0].content).toContain('待機 5分5秒');
+      await vi.advanceTimersByTimeAsync(60000);
+      block.resolve();
+      await flush();
+      expect(post.reply.edit.mock.calls.at(-1)![0].content).toContain('待機 5分5秒');
+      const next = await offer();
+      expect(next.send.mock.calls[0][0].content).not.toContain('レビュー');
+    } finally {
+      release();
+    }
+  });
+
   it('requires opt-in, runs multiple posts in click order and cancels one independently', async () => {
     const { coordinator, offer, handle } = setup();
     const block = deferred();

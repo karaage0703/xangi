@@ -5,6 +5,7 @@ import {
   type ButtonInteraction,
   type Message,
 } from 'discord.js';
+import { isAgentReviewActive } from '../conversation-locks.js';
 import type { DiscordTurnCoordinator } from './turn-coordinator.js';
 
 export const PENDING_MESSAGE_PREFIX = 'xangi_pending:';
@@ -56,8 +57,9 @@ export class DiscordPendingMessages {
     send: (options: Parameters<Message['reply']>[0]) => Promise<Message>;
   }): Promise<void> {
     const reply = await input.send({
-      content:
-        '⏳ 現在処理中です。「完了後に送信」で、この投稿を順番に自動送信できます（15分以内に選択）。',
+      content: isAgentReviewActive(input.key)
+        ? '⏳ 子エージェントの成果をレビュー中です。15分以内に「完了後に送信」を押すと、順番に自動送信します。'
+        : '⏳ 現在処理中です。「完了後に送信」で、この投稿を順番に自動送信できます（15分以内に選択）。',
       components: buttons(false),
       allowedMentions: { parse: [], repliedUser: false },
     });
@@ -121,6 +123,10 @@ export class DiscordPendingMessages {
     }
     // Change state and reserve FIFO position before yielding to Discord's acknowledgement.
     entry.state = 'queued';
+    const queuedAt = Date.now();
+    const reason = isAgentReviewActive(entry.key)
+      ? '子エージェントの成果レビュー待ち'
+      : '先の処理の完了待ち';
     clearTimeout(entry.expiry);
     const acknowledged = interaction.deferUpdate().then(
       () => true,
@@ -141,9 +147,12 @@ export class DiscordPendingMessages {
         }
         if (entry.state !== 'queued') return;
         entry.state = 'running';
-        await this.update(entry, '▶ 予約した投稿の処理を開始しました。');
+        const seconds = Math.max(0, Math.floor((Date.now() - queuedAt) / 1000));
+        const minutes = Math.floor(seconds / 60);
+        const wait = seconds ? `（待機 ${minutes ? minutes + '分' : ''}${seconds % 60}秒）` : '';
+        await this.update(entry, '▶ 予約した投稿の処理を開始しました。' + wait);
         await entry.run();
-        await this.update(entry, '✅ 予約した投稿の処理が終了しました。');
+        await this.update(entry, '✅ 予約した投稿の処理が終了しました。' + wait);
       })
       .catch(async (error) => {
         console.error('[xangi] Failed to run pending Discord message:', error);
@@ -154,7 +163,7 @@ export class DiscordPendingMessages {
     if (entry.state === 'queued') {
       await this.update(
         entry,
-        '⏳ 送信予約済みです。予約した順に処理します。開始前までキャンセルできます。',
+        `⏳ 送信予約済み（<t:${Math.floor(queuedAt / 1000)}:R>）\n予約時の状態：${reason}\n順番に自動で開始します。開始前までキャンセルできます。`,
         true
       );
     }
