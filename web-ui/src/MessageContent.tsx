@@ -7,19 +7,22 @@ const AUDIO_EXTENSIONS = /\.(?:aac|flac|m4a|mp3|ogg|wav)$/i;
 const VIDEO_EXTENSIONS = /\.(?:m4v|mov|mp4|webm)$/i;
 const HTML_EXTENSIONS = /\.html?$/i;
 
-async function copyText(value: string): Promise<void> {
+async function copyText(value: string): Promise<boolean> {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(value);
-    return;
+    return true;
   }
   const textarea = document.createElement('textarea');
   textarea.value = value;
   textarea.style.position = 'fixed';
   textarea.style.opacity = '0';
   document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  textarea.remove();
+  try {
+    textarea.select();
+    return document.execCommand('copy');
+  } finally {
+    textarea.remove();
+  }
 }
 
 const loadMarkdownBody = () => import('./MarkdownBody');

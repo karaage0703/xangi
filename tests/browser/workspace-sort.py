@@ -10,6 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 root = Path(os.environ.get('WEB_BUILD', Path(__file__).resolve().parents[2] / 'web/app'))
 out = Path(os.environ.get('BROWSER_TEST_OUTPUT', '/tmp/workspace-sort'))
 out.mkdir(parents=True, exist_ok=True)
+workspace = '/srv/' + 'long-directory/' * 14 + '作業'
 entries = [
     {'name': 'folder', 'path': 'folder', 'type': 'directory', 'mtimeMs': 0},
     {'name': 'a.txt', 'path': 'a.txt', 'type': 'file', 'mtimeMs': 300, 'tags': ['alpha']},
@@ -21,9 +22,12 @@ entries = [
 def route(request):
     path = urlparse(request.request.url).path
     if path == '/api/workspaces':
-        data = {'workspaces': [{'id': 'default', 'name': 'fixture', 'isDefault': True}]}
+        data = {'workspaces': [{'id': 'default', 'name': 'fixture', 'path': workspace, 'isDefault': True},
+                               {'id': 'other', 'name': 'other', 'path': '/other/'}]}
     elif path == '/api/workspace/entries':
         data = {'path': '', 'parent': None, 'entries': entries}
+    elif path == '/api/workspace/file':
+        data = {'path': 'a.txt', 'size': 3, 'content': 'abc', 'mtimeMs': 100, 'version': '1'}
     elif path.startswith('/api/'):
         data = {}
     else:
@@ -37,7 +41,7 @@ with sync_playwright() as pw:
     browser_type = getattr(pw, os.environ.get('BROWSER_ENGINE', 'chromium'))
     browser = browser_type.launch(headless=True)
     try:
-        for width in [390, 820, 1280]:
+        for width in [320, 390, 430, 599, 600, 820, 1280]:
             context = browser.new_context(viewport={'width': width, 'height': 1000}, has_touch=True)
             page = context.new_page()
             errors = []
@@ -89,8 +93,45 @@ with sync_playwright() as pw:
             expect(page.get_by_label('タグで絞り込み')).to_be_focused()
             page.keyboard.press('Tab')
             expect(menu).not_to_have_attribute('open', '')
+            root_path = page.get_by_role('button', name='ワークスペースの絶対パスを表示')
+            expect(root_path).to_have_text(workspace)
+            selector = page.get_by_label('ワークスペース', exact=True).bounding_box()
+            path_box = root_path.bounding_box()
+            expect(page.locator('.workspace-location > span')).to_be_visible()
+            assert path_box['x'] >= selector['x'] + selector['width']
+            assert selector['y'] <= path_box['y'] < selector['y'] + selector['height']
+            copy_box = page.get_by_role('button', name='ワークスペースの絶対パスをコピー').bounding_box()
+            assert copy_box['x'] + copy_box['width'] <= width
+            assert selector['y'] <= copy_box['y'] < selector['y'] + selector['height']
+            assert root_path.evaluate('el => el.scrollWidth > el.clientWidth')
+            root_path.tap()
+            root_path = page.get_by_role('button', name='ワークスペースの絶対パスを閉じる')
+            expect(root_path).to_have_text(workspace)
+            assert root_path.evaluate('el => el.scrollWidth <= el.clientWidth')
+            root_path.tap()
+            rows.filter(has_text='a.txt').tap()
+            page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => window.copied = text}})")
+            page.get_by_role("button", name="ワークスペースの絶対パスをコピー").tap()
+            assert page.evaluate("window.copied") == workspace
+            copy = page.get_by_role('button', name='ファイルの絶対パスをコピー')
+            copy.tap()
+            expect(copy).to_have_text('コピー済')
+            assert page.evaluate('window.copied') == workspace + '/a.txt'
+            page.screenshot(path=str(out / f'paths-{width}.png'))
+            page.get_by_role('button', name='ファイルの絶対パスを表示').tap()
+            expect(page.get_by_role('button', name='ファイルの絶対パスを閉じる')).to_have_text(workspace + '/a.txt')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.get_by_label('ワークスペース', exact=True).select_option('other')
+            expect(copy).to_have_count(0)
+            rows.filter(has_text='a.txt').tap()
+            copy.tap()
+            assert page.evaluate('window.copied') == '/other/a.txt'
+            page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error() } }")
+            copy.tap()
+            expect(copy).to_have_text('失敗')
+            expect(page.get_by_role('button', name='ファイルの絶対パスを閉じる')).to_have_text('/other/a.txt')
             assert not errors, errors
-            print(f'PASS {browser_type.name} {width}px: sort, null focusout, tags, outside tap, Escape, Tab', flush=True)
+            print(f'PASS {browser_type.name} {width}px: sort, null focusout, tags, outside tap, Escape, Tab, absolute paths and copy', flush=True)
             context.close()
     finally:
         browser.close()

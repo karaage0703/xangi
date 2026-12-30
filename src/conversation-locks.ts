@@ -1,5 +1,5 @@
 /** Execution keys are shared by Web ingress and the native chat adapters. */
-const held = new Set<string>();
+const held = new Map<string, 'agent-completion' | undefined>();
 const waiters = new Map<string, Set<() => void>>();
 const reservationListeners = new Set<() => void>();
 
@@ -19,12 +19,21 @@ function notifyReservationChange(): void {
 }
 
 export function conversationBusy(key: string, includeThreads = false): boolean {
-  return held.has(key) || (includeThreads && [...held].some((item) => item.startsWith(key + ':')));
+  return (
+    held.has(key) || (includeThreads && [...held.keys()].some((item) => item.startsWith(key + ':')))
+  );
 }
 
-export function reserveConversation(key: string): (() => void) | undefined {
+export function isAgentReviewActive(key: string): boolean {
+  return held.get(key) === 'agent-completion';
+}
+
+export function reserveConversation(
+  key: string,
+  source?: 'agent-completion'
+): (() => void) | undefined {
   if (held.has(key)) return undefined;
-  held.add(key);
+  held.set(key, source);
   notifyReservationChange();
   let released = false;
   return () => {

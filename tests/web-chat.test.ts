@@ -2275,6 +2275,9 @@ echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
     const finished = JSON.parse(
       await executeTeamCommand({ action: 'status', id: run.id }, context)
     );
+    for (const member of members) {
+      expect(deliveries[0]).toContain(member.role + '・');
+    }
     const member = finished.members.find((m: any) => m.agentId === members[0].agentId);
     submitAgentWork('discord', 'member-work', 'followup-message', '詳細を追加して');
     await vi.waitFor(() => expect(runner.pending.size).toBe(1));
@@ -2301,7 +2304,9 @@ echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
       const deliverResult = vi.fn().mockResolvedValue(['parent-answer']);
       const scheduled = vi.fn().mockResolvedValue('wrong session');
       scheduler.registerAgentRunner(platform, scheduled);
-      const bridge = { continueSession: vi.fn(), deliverResult };
+      const finishReview = vi.fn();
+      const showAgentReview = vi.fn(() => finishReview);
+      const bridge = { continueSession: vi.fn(), deliverResult, showAgentReview };
       if (platform === 'discord') discordRemoteInputRef.current = bridge;
       if (platform === 'slack') slackRemoteInputRef.current = bridge;
       if (platform === 'line' || platform === 'telegram')
@@ -2342,6 +2347,9 @@ echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
       expect(runner.prompts.at(-1)).not.toContain('[発言者: Web]');
       expect(scheduled).not.toHaveBeenCalled();
       expect(deliverResult).not.toHaveBeenCalled();
+      if (platform === 'discord') expect(showAgentReview).toHaveBeenCalledExactlyOnceWith(contextKey);
+      else expect(showAgentReview).not.toHaveBeenCalled();
+      expect(finishReview).not.toHaveBeenCalled();
       const concurrent = await fetch(`${baseUrl}/api/sessions/${parentId}/turns`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2353,11 +2361,15 @@ echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
       expect((await read()).parentNotifiedAt).toBeUndefined();
       runner.release(parent.contextKey);
       await vi.waitFor(async () => expect((await read()).parentNotifiedAt).toBeTruthy());
+      if (platform === 'discord') expect(finishReview).toHaveBeenCalledExactlyOnceWith(true);
       if (platform !== 'web') {
         expect(deliverResult).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ appSessionId: parentId })
         );
         expect(deliverResult.mock.calls[0][0]).not.toHaveProperty('webInput');
+        const text = deliverResult.mock.calls[0][0].text;
+        if (platform === 'discord') expect(text).toContain('Completion child・Review one module — 完了');
+        else expect(text).not.toContain('子Agentの作業時間');
       } else expect(deliverResult).not.toHaveBeenCalled();
       expect(runner.callOrder.filter((key) => key === parent.contextKey)).toHaveLength(1);
       expect(titleRun).not.toHaveBeenCalled();
@@ -2818,6 +2830,8 @@ echo '{"id":4,"result":{"account":{"email":"sample@example.invalid"}}}'
           timeout: 3500,
         });
         expect(deliver).toHaveBeenCalledTimes(2);
+        expect(deliver.mock.calls[0][0].text).toContain('子Agentの作業時間');
+        expect(deliver.mock.calls[1][0].text).toBe(deliver.mock.calls[0][0].text);
         expect(fallback).not.toHaveBeenCalled();
       } else {
         await vi.waitFor(

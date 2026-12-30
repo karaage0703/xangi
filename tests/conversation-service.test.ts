@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { ConversationService, DeliveryUnavailable } from '../src/conversation-service.js';
 import { DiscordTurnCoordinator } from '../src/discord/turn-coordinator.js';
-import { reserveConversation } from '../src/conversation-locks.js';
+import { isAgentReviewActive, reserveConversation } from '../src/conversation-locks.js';
 
 const directories: string[] = [];
 afterEach(() => {
@@ -38,6 +38,8 @@ describe('durable conversation receipts', () => {
     });
     service.submit({ ...input, appSessionId: 'other', contextKey: 'other' });
     service.submit({ ...input, source: 'agent-completion' });
+    expect(isAgentReviewActive(input.contextKey)).toBe(true);
+    expect(isAgentReviewActive('other')).toBe(false);
     const receipt = await service.settled(input.appSessionId, input.requestId);
     expect(receipt).toMatchObject({ state: 'completed', delivery: 'delivered', source: 'agent-completion' });
     expect(service.lookup('other', input.requestId)?.state).toBe('running');

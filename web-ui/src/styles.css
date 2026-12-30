@@ -2552,6 +2552,60 @@ details.settings-card[open] > summary::before {
   flex: 0 0 38px;
 }
 
+.workspace-location-group {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.workspace-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--xangi-font-code);
+  color: var(--ink-secondary);
+}
+
+.workspace-path button {
+  padding: 4px 0;
+  background: transparent;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workspace-path button[aria-expanded='false'] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-path button[aria-expanded='true'] {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.workspace-path button:last-child {
+  flex: none;
+  color: var(--accent);
+  font-size: var(--xangi-font-caption);
+  padding-inline: 4px;
+}
+
+.workspace-path button:hover {
+  text-decoration: underline;
+}
+
+.workspace-editor-file .workspace-path button:first-child {
+  font-weight: bold;
+  color: var(--ink);
+}
+
 .workspace-location {
   display: flex;
   align-items: center;
@@ -2570,7 +2624,7 @@ details.settings-card[open] > summary::before {
   border-radius: 6px;
   color: var(--ink);
   background: var(--surface);
-  width: 220px;
+  width: 160px;
   max-width: 100%;
   min-width: 0;
   min-height: 34px;
@@ -6069,13 +6123,7 @@ video.media-preview {
     display: none;
   }
 
-  .workspace-location {
-    flex: 1;
-  }
-
   .workspace-location select {
-    flex: 1;
-    width: auto;
     min-height: 44px;
   }
 
@@ -6265,6 +6313,22 @@ video.media-preview {
   .schedule-edit,
   .schedule-delete {
     min-height: 44px;
+  }
+}
+
+@media (width < 600px) {
+  .workspace-location-group,
+  .workspace-location {
+    gap: 4px;
+  }
+
+  .workspace-location select {
+    width: 96px;
+    padding-inline: 6px;
+  }
+
+  .workspace-location-group .workspace-path:has([aria-expanded='true']) {
+    grid-column: 1 / -1;
   }
 }
 

@@ -6,6 +6,8 @@ import { reserveConversation } from './conversation-locks.js';
 export interface ConversationInput {
   /** Internal child completion; never mirror this as a Web user's message. */
   source?: 'agent-completion';
+  /** Snapshot for Discord delivery, including retries after a child starts new work. */
+  discordChildSummary?: string;
   requestId: string;
   appSessionId: string;
   contextKey: string;
@@ -148,7 +150,7 @@ export class ConversationService {
       return previous;
     }
     if (this.options.busy(input)) throw new ConversationError('この会話は処理中です', 409);
-    const release = reserveConversation(input.contextKey);
+    const release = reserveConversation(input.contextKey, input.source);
     if (!release) throw new ConversationError('この会話は処理中です', 409);
     const now = new Date().toISOString();
     const record: ConversationTurn = {
@@ -224,7 +226,7 @@ export class ConversationService {
         continue;
       }
       if (record.state !== 'accepted' || this.options.busy(record)) continue;
-      const release = reserveConversation(record.contextKey);
+      const release = reserveConversation(record.contextKey, record.source);
       if (release) this.start(record, release);
     }
   }

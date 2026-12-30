@@ -1078,6 +1078,23 @@ describe('Discord remote input bridge', () => {
     }
   );
 
+  it.each([true, false])('予約操作なしでレビュー状態を同じ投稿に表示する (completed=%s)', async (completed) => {
+    const edit = vi.fn().mockResolvedValue(undefined);
+    const send = vi.fn().mockResolvedValue({ edit });
+    const fetch = vi.fn().mockResolvedValue({ send });
+    const client = { on: vi.fn(), channels: { fetch } } as unknown as Client;
+    const bridge = registerDiscordMessageHandlers({ client, config: {} as Config } as Parameters<typeof registerDiscordMessageHandlers>[0]);
+    const finish = bridge.showAgentReview!('review-thread');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(fetch).toHaveBeenCalledWith('review-thread');
+    expect(send.mock.calls[0][0].content).toContain('🔒 子エージェントの成果をレビュー中');
+    expect(edit).not.toHaveBeenCalled();
+    finish(completed);
+    await vi.waitFor(() => expect(edit).toHaveBeenCalledOnce());
+    expect(edit.mock.calls[0][0]).toContain('🔓');
+    expect(edit.mock.calls[0][0]).toContain(completed ? '完了しました' : '完了せず');
+  });
+
   it('Web入力なしの従来の結果配送は本文を変更しない', async () => {
     const appSessionId = createSession('legacy-delivery', { platform: 'discord' });
     const send = vi.fn().mockResolvedValue({ id: 'result' });

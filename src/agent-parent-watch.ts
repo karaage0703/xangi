@@ -1,3 +1,5 @@
+import { formatElapsedTime } from './completion-summary.js';
+import { agentWorkTitle } from './agent-work-presentation.js';
 import type { AgentRun, AgentRunStore } from './agent-runs.js';
 
 export const PARENT_CHECK_MS = 30_000;
@@ -30,6 +32,75 @@ export function parentDeliveryDue(
     (run.parentDeliveryAttempts || 0) < PARENT_DELIVERY_LIMIT &&
     (!run.parentDeliveryAttemptAt || now - Date.parse(run.parentDeliveryAttemptAt) >= checkMs)
   );
+}
+
+function discordWorkLabel(run: AgentRun) {
+  const url = run.workThread?.url;
+  // Keep assignment text from triggering mentions or changing the link destination.
+  const title = agentWorkTitle(run.task, run.workPresentation)
+    .replaceAll('@', '＠')
+    .replaceAll('[', '［')
+    .replaceAll(']', '］')
+    .replaceAll('\\', '＼')
+    .replaceAll('`', '｀');
+  return url ? `[${title}](${url})` : title;
+}
+
+export function discordChildSummary(
+  pending: AgentRun[],
+  runs: AgentRun[],
+  nameOf: (run: AgentRun) => string
+): string {
+  // Team members normally report through their team, while follow-ups can arrive directly.
+  const roots = new Set(pending.map((run) => run.id));
+  const entries = pending.flatMap((parent) => [
+    parent,
+    ...runs.filter(
+      (run) =>
+        !roots.has(run.id) &&
+        run.completedAt &&
+        parent.completedAt &&
+        run.createdAt >= (parent.startedAt ?? parent.createdAt) &&
+        run.completedAt <= parent.completedAt &&
+        (run.delegationRootId === parent.id ||
+          (run.teamTurnId && run.parentAppSessionId === parent.appSessionId))
+    ),
+  ]);
+  const lines = entries.map((run, index) => {
+    const name = nameOf(run)
+      .replace(/[\r\n]/g, ' ')
+      .replaceAll('@', '＠');
+    const time =
+      run.durationMs !== undefined && Number.isFinite(run.durationMs)
+        ? formatElapsedTime(run.durationMs)
+        : '計測なし';
+    return `${index + 1}. ${name}・${discordWorkLabel(run)} — ${run.status === 'failed' ? '失敗' : '完了'}（${time}）`;
+  });
+  return ['⏱ 子Agentの作業時間', ...lines].join('\n');
+}
+
+function progressMessages(runs: AgentRun[], now: number, discord: boolean): string[] {
+  const header = '子Agentの処理は継続中です。';
+  const messages: string[] = [];
+  let message = header;
+  for (const [index, run] of runs.entries()) {
+    const minutes = Math.floor((now - Date.parse(run.startedAt || run.createdAt)) / 60_000);
+    const status = `${run.status === 'queued' ? '実行待ち' : '実行中'}（開始から約${minutes}分）`;
+    let line: string;
+    if (discord) {
+      const label = discordWorkLabel(run);
+      line = `${index + 1}. ${label} — ${status}`;
+      if (message.length + 1 + line.length > 2000) {
+        messages.push(message);
+        message = header;
+      }
+    } else {
+      const url = run.workThread?.url;
+      line = `・${run.agentId || run.id}: ${status}${url ? ' ' + url : ''}`;
+    }
+    message += '\n' + line;
+  }
+  return [...messages, message];
 }
 
 /** Host-side checks never start an LLM turn merely to poll running children. */
@@ -102,17 +173,9 @@ export async function checkAgentParents(options: {
     // Persist before delivery to bound retries even when a transport is unavailable.
     for (const run of runs) options.store.markParentProgress(run.id);
     try {
-      await options.send(
-        platform,
-        parent,
-        '子Agentの処理は継続中です。\n' +
-          runs
-            .map(
-              (run) =>
-                `・${run.agentId || run.id}: ${run.status === 'queued' ? '実行待ち' : '実行中'}（開始から約${Math.floor((now - Date.parse(run.startedAt || run.createdAt)) / 60_000)}分）${run.workThread?.url ? ` ${run.workThread.url}` : ''}`
-            )
-            .join('\n')
-      );
+      for (const message of progressMessages(runs, now, platform === 'discord')) {
+        await options.send(platform, parent, message);
+      }
     } catch (error) {
       console.error('[agent-run] Progress delivery failed:', error);
     }

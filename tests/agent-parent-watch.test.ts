@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { AgentRunStore } from '../src/agent-runs.js';
 import {
   checkAgentParents,
+  discordChildSummary,
   parentDeliveryDue,
   parentWatchSettings,
 } from '../src/agent-parent-watch.js';
@@ -70,6 +71,7 @@ it('reports running work without model polling at the configurable interval', as
   vi.advanceTimersByTime(60_000);
   await checkAgentParents(opts);
   expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][2]).toContain(`・${run.id}: 実行中（開始から約1分）`);
   expect(notify).not.toHaveBeenCalled();
   await checkAgentParents(opts);
   expect(send).toHaveBeenCalledTimes(1);
@@ -137,4 +139,85 @@ it('drops progress for work completed during another notification', async () => 
   await checkAgentParents({ store, destination, notify: vi.fn(), send });
   expect(send).toHaveBeenCalledTimes(1);
   expect(store.get(run.id)?.parentProgressAt).toBeUndefined();
+});
+
+it('numbers identical Discord assignments and links each to its own work thread', async () => {
+  const urls = ['111', '222', '333'].map((id) => 'https://discord.com/channels/123/' + id);
+  for (const url of urls) {
+    const run = store.create({
+      task: 'internal instructions',
+      workPresentation: { assignment: '表示の確認をお願いします。詳細は別途' },
+      agentId: 'shared-agent',
+      backend: 'codex',
+      workspaceId: 'default',
+      workspacePath: dir,
+      appSessionId: url,
+      parentContextKey: 'parent',
+      parentPlatform: 'discord',
+    });
+    store.setWorkThread(run.id, {
+      platform: 'discord',
+      channelId: '123',
+      threadId: url.slice(-3),
+      url,
+    });
+    store.markRunning(run.id);
+  }
+  vi.advanceTimersByTime(180_000);
+  const send = vi.fn();
+  await checkAgentParents({ store, destination, notify: vi.fn(), send });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][2].split('\n').slice(1)).toEqual(
+    urls.map((url, i) => `${i + 1}. [表示の確認](${url}) — 実行中（開始から約3分）`)
+  );
+});
+
+it('keeps numbering across Discord messages and renders unlinked queued work safely', async () => {
+  for (let i = 0; i < 64; i++) {
+    store.create({
+      task: '@everyone [確認] ' + '長'.repeat(40),
+      backend: 'codex',
+      workspaceId: 'default',
+      workspacePath: dir,
+      appSessionId: 'child-' + i,
+      parentContextKey: 'parent',
+      parentPlatform: 'discord',
+    });
+  }
+  vi.advanceTimersByTime(180_000);
+  const send = vi.fn();
+  await checkAgentParents({ store, destination, notify: vi.fn(), send });
+  expect(send.mock.calls.length).toBeGreaterThan(1);
+  const lines = send.mock.calls.flatMap(([, , message]) => {
+    expect(message.length).toBeLessThanOrEqual(2000);
+    return message.split('\n').slice(1);
+  });
+  expect(lines).toHaveLength(64);
+  lines.forEach((line, i) => {
+    expect(line).toBe(
+      `${i + 1}. ＠everyone ［確認］ ${'長'.repeat(20)}… — 実行待ち（開始から約3分）`
+    );
+  });
+});
+
+it('reports each measured duration independently and excludes unrelated work', () => {
+  const run = create();
+  const done = { ...run, completedAt: run.createdAt, status: 'succeeded' as const };
+  const summary = discordChildSummary(
+    [{ ...done, durationMs: 65000 }, { ...done, id: 'short', appSessionId: 'short-session', durationMs: 0 }],
+    [
+      { ...done, id: 'failed', delegationRootId: run.id, status: 'failed', durationMs: 3702000 },
+      { ...done, id: 'missing', teamTurnId: 'turn', parentAppSessionId: run.appSessionId },
+      { ...done, id: 'other', teamTurnId: 'turn', parentAppSessionId: 'elsewhere' },
+      { ...done, id: 'older', delegationRootId: run.id, createdAt: '2026-10-03T23:00:00Z' },
+    ],
+    () => '@everyone'
+  );
+  expect(summary.split('\n')).toEqual([
+    '⏱ 子Agentの作業時間',
+    '1. ＠everyone・test — 完了（1分05秒）',
+    '2. ＠everyone・test — 失敗（1時間1分42秒）',
+    '3. ＠everyone・test — 完了（計測なし）',
+    '4. ＠everyone・test — 完了（1秒未満）',
+  ]);
 });

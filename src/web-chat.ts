@@ -48,7 +48,12 @@ import { instanceCliCommand } from './instance-cli.js';
 import { runDelegatingLeader } from './team-delegation.js';
 import { DEFAULT_TEAM_AGENT_ID } from './teams.js';
 import { SECRET_NOTICE, parseSecretCommand, isSecretSession } from './secret.js';
-import { checkAgentParents, parentDeliveryDue, parentWatchSettings } from './agent-parent-watch.js';
+import {
+  discordChildSummary,
+  checkAgentParents,
+  parentDeliveryDue,
+  parentWatchSettings,
+} from './agent-parent-watch.js';
 import { reserveTeamContinuation } from './team-runner.js';
 import { executeAgentWork, registerAgentWork, prepareAgentWork } from './agent-work.js';
 import { validateTeamAssignments } from './teams.js';
@@ -564,13 +569,12 @@ export function startWebChat(options: WebChatOptions) {
     const platform =
       destinationInfo.platform ?? (parent.startsWith(WEB_CHAT_CONTEXT_PREFIX) ? 'web' : undefined);
     if (!platform) return;
-    const due = agentRuns
-      .list()
-      .filter(
-        (run) =>
-          completionDestination(run).parent === parent &&
-          parentDeliveryDue(run, Date.now(), watchSettings.checkMs)
-      );
+    const runs = agentRuns.list();
+    const due = runs.filter(
+      (run) =>
+        completionDestination(run).parent === parent &&
+        parentDeliveryDue(run, Date.now(), watchSettings.checkMs)
+    );
     if (!due.length) return;
     const first = due[0];
     const sessionId = completionDestination(first).sessionId;
@@ -622,6 +626,13 @@ export function startWebChat(options: WebChatOptions) {
         if (!previous)
           conversationService.submit({
             source: 'agent-completion',
+            discordChildSummary:
+              platform === 'discord' && options.config?.completion.showElapsed !== false
+                ? discordChildSummary(pending, runs, (run) => {
+                    const config = getSessionEntry(run.appSessionId)?.selectedAgentConfig;
+                    return config?.team?.name || config?.name || run.agentId || 'Agent';
+                  })
+                : undefined,
             requestId,
             appSessionId: sessionId,
             contextKey: parent,
@@ -1812,10 +1823,16 @@ ${delegatedTeam.prompt}`
                 );
             };
             const unregister = registerStreamFinalizer(async () => retainPartial());
+            let finishReview: ((completed: boolean) => void) | undefined;
+            let reviewed = false;
             try {
               if (cancelled()) throw new Error('Request cancelled by user');
               if (completion && !parentSessionAvailable(entry.id, turn.contextKey))
                 throw new Error('The requesting parent session is no longer active');
+              if (completion && platform === 'discord')
+                finishReview = options.discordRemoteInputRef?.current?.showAgentReview?.(
+                  turn.contextKey
+                );
               const result = await runWithBubbleEvents(
                 agentRunner,
                 message,
@@ -1883,6 +1900,7 @@ ${delegatedTeam.prompt}`
               const assistantMessageId = [...readSessionMessages(workspace.path, entry.id)]
                 .reverse()
                 .find((m) => m.role === 'assistant')?.id;
+              reviewed = !cancelled();
               return {
                 text: attachments.displayText,
                 attachments: attachments.filePaths,
@@ -1898,6 +1916,7 @@ ${delegatedTeam.prompt}`
               throw error;
             } finally {
               unregister();
+              finishReview?.(reviewed);
             }
           };
           return nativeBridge ? nativeBridge.enqueue(turn.contextKey, execute) : execute();
@@ -1916,7 +1935,12 @@ ${delegatedTeam.prompt}`
             throw new DeliveryUnavailable('元のチャットに接続できません。Webの結果は保存済みです');
           const ids = await bridge.deliverResult({
             appSessionId: turn.appSessionId,
-            text: turn.result || '',
+            text:
+              entry.platform === 'discord' &&
+              turn.source === 'agent-completion' &&
+              turn.discordChildSummary
+                ? [turn.result, turn.discordChildSummary].filter(Boolean).join('\n\n')
+                : turn.result || '',
             attachments: turn.resultAttachments || [],
             ...((entry.platform === 'discord' || (entry.platform === 'slack' && entry.webLinked)) &&
             turn.source !== 'agent-completion'
