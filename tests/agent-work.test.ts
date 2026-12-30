@@ -799,10 +799,11 @@ it('posts dedicated Bot requests and delivers replies from shared and dedicated 
         record({ kind: 'follow-up', prompt, sessionId: options.sessionId });
         return { result: '追加結果', sessionId: options.sessionId };
       };
+      const notify = (run) => record({ kind: 'notify', agentId: run.agentId, result: run.result });
       registerAgentWork({
         store,
         runner: { runStream: runFollowUp },
-        notify: (run) => record({ kind: 'notify', agentId: run.agentId, result: run.result }),
+        notify,
       });
       if (store.list().length === 0) (async () => {
         record({ kind: 'defaults', value: await sharedDelegationDefaults() });
@@ -828,6 +829,8 @@ it('posts dedicated Bot requests and delivers replies from shared and dedicated 
               ? runFollowUp(prompt, callbacks, options)
               : { result: '最初の結果', sessionId: 'provider-' + target }
           );
+          // Like web-chat, notify on initial completion even when it consumed a queued follow-up.
+          notify(store.get(run.id));
         }
       })().catch((error) => record({ kind: 'error', message: String(error) }));
     }

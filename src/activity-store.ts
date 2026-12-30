@@ -127,7 +127,9 @@ function now(): number {
 function truncate(text: string, max: number): string {
   const cleaned = text.replace(/\s+/g, ' ').trim();
   if (cleaned.length <= max) return cleaned;
-  return `${cleaned.slice(0, Math.max(0, max - 1))}…`;
+  let end = Math.max(0, max - 1);
+  if ((cleaned.codePointAt(end - 1) ?? 0) > 0xffff) end -= 1;
+  return `${cleaned.slice(0, end)}…`;
 }
 
 function maskSensitive(text: string): string {
