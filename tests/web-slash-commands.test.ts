@@ -259,6 +259,21 @@ describe('Web slash command adapter', () => {
     expect((await executeWebCommand('/help', { workdir })).kind).toBe('message');
   });
 
+  it('prefixes backend scope choices only once in every subcommand', () => {
+    const backend = getWebCommandDefinitions({ workdir: process.cwd() }).find(
+      (command) => command.name === 'backend'
+    );
+    for (const name of ['status', 'set', 'reset']) {
+      const scope = backend?.options
+        ?.find((option) => option.name === name)
+        ?.options?.find((option) => option.name === 'scope');
+      expect(scope?.choices?.map((choice) => choice.value)).toEqual([
+        '--scope=channel',
+        '--scope=global',
+      ]);
+    }
+  });
+
   it('rejects invalid backend options without changing the session override', async () => {
     for (const input of ['/backend set codex --scope=invalid', '/backend set codex --scope', '/backend set codex --unknown=x', '/backend reset accidental']) {
       await expect(executeWebCommand(input, { workdir, appSessionId: 'web-1', resolver: resolver as unknown as BackendResolver })).rejects.toThrow();

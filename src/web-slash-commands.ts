@@ -143,12 +143,18 @@ export function getWebCommandDefinitions(ctx: WebCommandContext): WebCommandDefi
       const models = copy.options?.find((option) => option.name === 'models');
       if (models?.options?.[0]) models.options[0].choices = backendChoices;
       for (const sub of copy.options ?? []) {
-        for (const option of sub.options ?? [])
-          if (option.name === 'scope')
-            option.choices = option.choices?.map((choice) => ({
-              ...choice,
-              value: `--scope=${choice.value}`,
-            }));
+        // Subcommands share one scope definition, so replace it instead of mutating it.
+        sub.options = sub.options?.map((option) =>
+          option.name === 'scope'
+            ? {
+                ...option,
+                choices: option.choices?.map((choice) => ({
+                  ...choice,
+                  value: `--scope=${choice.value}`,
+                })),
+              }
+            : option
+        );
       }
     }
     if (copy.name === 'agent') {
