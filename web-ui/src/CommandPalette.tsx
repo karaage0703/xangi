@@ -32,113 +32,118 @@ interface PaletteOption {
   usage: string;
 }
 
-function useCommandPalette(
+export function getCommandPalette(
   value: string,
   commands: CommandDefinition[]
 ): { title: string; options: PaletteOption[]; emptyText?: string; done?: boolean } {
-  return useMemo(() => {
-    if (!value.startsWith('/')) return { title: '', options: [], done: true };
-    const trailingSpace = /\s$/.test(value);
-    const parts = tokenizeCommand(value.trim(), true);
-    const commandQuery = (parts.shift() || '').replace(/^\//, '').toLowerCase();
-    const command = commands.find((candidate) => candidate.name.toLowerCase() === commandQuery);
-    if (!command || (parts.length === 0 && !trailingSpace)) {
-      return {
-        title: 'コマンドを選択',
-        options: commands
-          .filter(
-            (candidate) =>
-              !commandQuery ||
-              candidate.name.toLowerCase().includes(commandQuery) ||
-              candidate.description.toLowerCase().includes(commandQuery)
-          )
-          .map((candidate) => ({
-            name: `/${candidate.name}`,
-            description: candidate.description,
-            hint: candidate.usage,
-            usage: `/${candidate.name} `,
-          })),
-      };
-    }
+  if (!value.startsWith('/')) return { title: '', options: [], done: true };
+  const trailingSpace = /\s$/.test(value);
+  const parts = tokenizeCommand(value.trim(), true);
+  const commandQuery = (parts.shift() || '').replace(/^\//, '').toLowerCase();
+  const command = commands.find((candidate) => candidate.name.toLowerCase() === commandQuery);
+  if (!command || (parts.length === 0 && !trailingSpace)) {
+    return {
+      title: 'コマンドを選択',
+      options: commands
+        .filter(
+          (candidate) =>
+            !commandQuery ||
+            candidate.name.toLowerCase().includes(commandQuery) ||
+            candidate.description.toLowerCase().includes(commandQuery)
+        )
+        .map((candidate) => ({
+          name: `/${candidate.name}`,
+          description: candidate.description,
+          hint: candidate.usage,
+          usage: `/${candidate.name} `,
+        })),
+    };
+  }
 
-    let prefix = `/${command.name}`;
-    let options = command.options || [];
-    const remaining = [...parts];
-    while (options.length > 0) {
-      const subcommands = options.filter((option) => option.type === 'subcommand');
-      if (subcommands.length > 0) {
-        const query = remaining[0] || '';
-        const selected = subcommands.find(
-          (option) => option.name.toLowerCase() === query.toLowerCase()
-        );
-        if (!selected || (remaining.length === 1 && !trailingSpace)) {
-          return {
-            title: `${command.name} の操作を選択`,
-            options: subcommands
-              .filter(
-                (option) =>
-                  !query ||
-                  option.name.toLowerCase().includes(query.toLowerCase()) ||
-                  option.description.toLowerCase().includes(query.toLowerCase())
-              )
-              .map((option) => ({
-                name: option.name,
-                description: option.description,
-                hint: option.name,
-                usage: `${prefix} ${option.name} `,
-              })),
-          };
-        }
-        prefix += ` ${selected.name}`;
-        remaining.shift();
-        options = selected.options || [];
-        if (options.length === 0) return { title: '', options: [], done: true };
-        continue;
-      }
-      const option = options[0];
+  const backend = command.name === 'backend';
+  let prefix = `/${command.name}`;
+  let options = command.options || [];
+  const remaining = [...parts];
+  while (options.length > 0) {
+    const subcommands = options.filter((option) => option.type === 'subcommand');
+    if (subcommands.length > 0) {
       const query = remaining[0] || '';
-      if (option.choices?.length) {
-        const choice = option.choices.find(
-          (candidate) => candidate.value.toLowerCase() === query.toLowerCase()
-        );
-        if (!choice || (remaining.length === 1 && !trailingSpace)) {
-          return {
-            title: option.description,
-            options: option.choices
-              .filter(
-                (candidate) =>
-                  !query ||
-                  candidate.value.toLowerCase().includes(query.toLowerCase()) ||
-                  candidate.name.toLowerCase().includes(query.toLowerCase())
-              )
-              .map((candidate) => ({
-                name: candidate.name,
-                description: candidate.description || option.description,
-                hint: candidate.value,
-                usage: `${prefix} ${quoteCommandArgument(candidate.value)} `,
-              })),
-          };
-        }
-        prefix += ` ${quoteCommandArgument(choice.value)}`;
-        remaining.shift();
-        options = options.slice(1);
-        if (options.length === 0) return { title: '', options: [], done: true };
-        continue;
-      }
-      if (!query) {
+      const selected = subcommands.find(
+        (option) => option.name.toLowerCase() === query.toLowerCase()
+      );
+      if (!selected || (!backend && remaining.length === 1 && !trailingSpace)) {
         return {
-          title: option.description,
-          options: [],
-          done: !option.choices && options.every((candidate) => !candidate.required),
-          emptyText: option.required
-            ? `${option.description}を入力してください`
-            : `必要なら${option.description}を入力。省略して送信できます`,
+          title: `${command.name} の操作を選択`,
+          options: subcommands
+            .filter(
+              (option) =>
+                !query ||
+                option.name.toLowerCase().includes(query.toLowerCase()) ||
+                option.description.toLowerCase().includes(query.toLowerCase())
+            )
+            .map((option) => ({
+              name: option.name,
+              description: option.description,
+              hint: option.name,
+              usage: `${prefix} ${option.name} `,
+            })),
         };
       }
-      return { title: '', options: [], done: true };
+      prefix += ` ${selected.name}`;
+      remaining.shift();
+      options = selected.options || [];
+      if (options.length === 0) return { title: '', options: [], done: true };
+      continue;
+    }
+    const query = remaining[0] || '';
+    // Named backend flags can skip earlier optional choices, e.g. model and effort.
+    if (backend && query.startsWith('--') && !options[0].required) {
+      const index = options.findIndex((option) => query.startsWith('--' + option.name + '='));
+      if (index > 0) options = options.slice(index);
+    }
+    const option = options[0];
+    if (option.choices?.length) {
+      const choice = option.choices.find(
+        (candidate) => candidate.value.toLowerCase() === query.toLowerCase()
+      );
+      if (!choice || (!backend && remaining.length === 1 && !trailingSpace)) {
+        return {
+          title: option.description,
+          done: backend && !query && options.every((candidate) => !candidate.required),
+          options: option.choices
+            .filter(
+              (candidate) =>
+                !query ||
+                candidate.value.toLowerCase().includes(query.toLowerCase()) ||
+                candidate.name.toLowerCase().includes(query.toLowerCase())
+            )
+            .map((candidate) => ({
+              name: candidate.name,
+              description: candidate.description || option.description,
+              hint: candidate.value,
+              usage: `${prefix} ${quoteCommandArgument(candidate.value)} `,
+            })),
+        };
+      }
+      prefix += ` ${quoteCommandArgument(choice.value)}`;
+      remaining.shift();
+      options = options.slice(1);
+      if (options.length === 0) return { title: '', options: [], done: true };
+      continue;
+    }
+    if (!query) {
+      return {
+        title: option.description,
+        options: [],
+        done: !option.choices && options.every((candidate) => !candidate.required),
+        emptyText: option.required
+          ? `${option.description}を入力してください`
+          : `必要なら${option.description}を入力。省略して送信できます`,
+      };
     }
     return { title: '', options: [], done: true };
-  }, [commands, value]);
+  }
+  return { title: '', options: [], done: true };
 }
 
 export function CommandPalette({
@@ -170,7 +175,7 @@ export function CommandPalette({
     () => (skillsOnly ? commands.filter((command) => command.category === 'skills') : commands),
     [commands, skillsOnly]
   );
-  const state = useCommandPalette(value, visibleCommands);
+  const state = useMemo(() => getCommandPalette(value, visibleCommands), [value, visibleCommands]);
   const selectedBackend = value.match(/^\/backend\s+set\s+([^\s]+)/i)?.[1] || '';
   const selectedAccount = value.match(/(?:^|\s)--account=([^\s]+)/i)?.[1] || '';
   const selectedModel = value.match(/(?:^|\s)--model=([^\s]+)/i)?.[1] || '';
@@ -226,7 +231,7 @@ export function CommandPalette({
     skillsOnly,
   ]);
 
-  useEffect(() => setActive(0), [state.title, value]);
+  useEffect(() => setActive(state.done ? -1 : 0), [state.done, state.title, value]);
   useEffect(() => {
     if (!open) return;
     const handleKey = (event: globalThis.KeyboardEvent) => {
@@ -239,7 +244,12 @@ export function CommandPalette({
         setActive((current) => (current + 1) % state.options.length);
       } else if (event.key === 'ArrowUp' && state.options.length) {
         event.preventDefault();
-        setActive((current) => (current - 1 + state.options.length) % state.options.length);
+        setActive(
+          (current) => (Math.max(0, current) - 1 + state.options.length) % state.options.length
+        );
+      } else if (event.key === 'Tab' && active < 0 && state.options.length) {
+        event.preventDefault();
+        onChange(state.options[0].usage);
       } else if ((event.key === 'Tab' || event.key === 'Enter') && state.options[active]) {
         event.preventDefault();
         onChange(state.options[active].usage);
@@ -270,6 +280,11 @@ export function CommandPalette({
         }}
       >
         <p>{state.title || 'コマンドを実行'}</p>
+        {state.done && value.trim().length > 1 && (
+          <button type="button" className="command-run" disabled={running} onClick={runCommand}>
+            {running ? '実行中…' : `${value.trim()} を実行`}
+          </button>
+        )}
         {state.options.map((option, index) => (
           <button
             type="button"
@@ -287,11 +302,6 @@ export function CommandPalette({
         ))}
         {state.options.length === 0 && (!state.done || state.emptyText) && (
           <div className="command-empty">{state.emptyText || '一致する候補がありません'}</div>
-        )}
-        {state.done && value.trim().length > 1 && (
-          <button type="button" className="command-run" disabled={running} onClick={runCommand}>
-            {running ? '実行中…' : `${value.trim()} を実行`}
-          </button>
         )}
       </div>
       {error && <div className="command-error">{error}</div>}

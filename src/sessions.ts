@@ -549,19 +549,24 @@ export function createSession(
   } & SessionSnapshotOptions = {}
 ): string {
   const appId = `${opts.secret ? SECRET_PREFIX : ''}${generateAppSessionId()}`;
-  return registerSession(appId, contextKey, {
-    title: opts.title || '',
-    platform: opts.platform || 'discord',
-    scope: opts.scope || 'interactive',
-    agent: opts.backend ? { backend: opts.backend } : undefined,
-    workspaceId: opts.workspaceId,
-    workspacePath: opts.workspacePath,
-    projectId: opts.projectId,
-    webLinked: opts.webLinked,
-    selectedAgentId: opts.selectedAgentId,
-    agentBindingKey: opts.agentBindingKey,
-    selectedAgentConfig: opts.selectedAgentConfig,
-  });
+  return registerSession(
+    appId,
+    contextKey,
+    {
+      title: opts.title || '',
+      platform: opts.platform || 'discord',
+      scope: opts.scope || 'interactive',
+      agent: opts.backend ? { backend: opts.backend } : undefined,
+      workspaceId: opts.workspaceId,
+      workspacePath: opts.workspacePath,
+      projectId: opts.projectId,
+      webLinked: opts.webLinked,
+      selectedAgentId: opts.selectedAgentId,
+      agentBindingKey: opts.agentBindingKey,
+      selectedAgentConfig: opts.selectedAgentConfig,
+    },
+    { notify: opts.webLinked === true }
+  );
 }
 
 /** activeByContextを変更せず、1回のスケジュール実行を独立Sessionとして登録する。 */

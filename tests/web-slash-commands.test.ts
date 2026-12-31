@@ -1,3 +1,4 @@
+import { getCommandPalette } from '../web-ui/src/CommandPalette.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -83,6 +84,35 @@ describe('Web slash command adapter', () => {
     scheduler.stopAll();
     clearSettingsCache();
     rmSync(workdir, { recursive: true });
+  });
+
+  it('offers one scope flag per backend action and executes the selected channel', async () => {
+    const ctx = { workdir, appSessionId: 'web-1', resolver: resolver as unknown as BackendResolver };
+    const commands = getWebCommandDefinitions(ctx);
+    for (const input of ['/backend set claude-code ', '/backend status ', '/backend reset ']) {
+      const palette = getCommandPalette(input, commands);
+      expect(palette.options.map((choice) => choice.hint)).toEqual(['--scope=channel', '--scope=global']);
+      expect(palette.done).toBe(true);
+      await executeWebCommand(palette.options[0].usage, ctx);
+      if (input.startsWith('/backend set ')) expect(resolver.override?.backend).toBe('claude-code');
+    }
+    expect(resolver.cleared).toBe(true);
+  });
+
+  it('allows skipping optional backend choices without accepting incomplete flags', async () => {
+    const ctx = {
+      workdir, appSessionId: 'web-1', resolver: resolver as unknown as BackendResolver,
+      selectedBackend: 'codex' as const, modelDiscovery: await discoverModels('codex'),
+    };
+    const commands = getWebCommandDefinitions(ctx);
+    for (const input of ['/backend set ', '/backend set co', '/backend set codex --scope=ch']) {
+      expect(getCommandPalette(input, commands).done).toBeFalsy();
+    }
+    for (const suffix of ['', ' ', ' --model=default ', ' --scope=channel', ' --scope=global ']) {
+      expect(getCommandPalette('/backend set codex' + suffix, commands).done).toBe(true);
+    }
+    await executeWebCommand('/backend set codex', ctx);
+    expect(resolver.override?.backend).toBe('codex');
   });
 
   it('offers Claude selectors once, retains default efforts and accepts a context suffix', async () => {
