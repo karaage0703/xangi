@@ -5681,6 +5681,12 @@ process.stdin.on('end', () => process.exit(0));
           ).status
         ).toBe(409);
         expect(workerCreate).not.toHaveBeenCalled();
+        // Let the initial snapshot arrive so it cannot mask a missing creation notification.
+        await vi.waitFor(() => {
+          expect(agentConnectionMonitor.sessions()).toContainEqual(
+            expect.objectContaining({ connectionId: connection.id })
+          );
+        });
         const created = await post('/api/sessions', input);
         const createdBody = await created.json();
         expect(created.status, JSON.stringify(createdBody)).toBe(200);
