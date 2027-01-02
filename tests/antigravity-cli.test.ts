@@ -1831,6 +1831,124 @@ describe('AntigravityRunner', () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
+  describe('workspace tool failure followed by SUCCESS', () => {
+    const detail =
+      'ArtifactMetadata was provided but /work/a.txt is not a valid artifact path; artifacts must be in /brain/session/';
+    const failed = {
+      step_type: 'tool',
+      state: 'ERROR',
+      tool_name: 'write_file',
+      conversation_id: 'session',
+      tool_info: { parameters: { Path: '/work/a.txt' }, error: { message: detail } },
+    };
+    function emit(proc: any, event: unknown) {
+      proc.stdout.emit('data', Buffer.from(JSON.stringify(event) + '\n'));
+    }
+    function finish(proc: any, response: string, id = 'session', stderr = '') {
+      emit(proc, { event: 'result', result: { status: 'SUCCESS', conversation_id: id, response } });
+      if (stderr) proc.stderr.emit('data', Buffer.from(stderr));
+      proc.emit('close', 0);
+    }
+
+    it.each(['run', 'stream'])('recovers the failed write once in %s', async (mode) => {
+      const { spawn } = await import('child_process');
+      if (mode === 'run') delete process.env.ANTIGRAVITY_DISABLE_SLASH_COMMANDS;
+      const runner = new AntigravityRunner({ workdir: '/work' });
+      const onText = vi.fn();
+      const result =
+        mode === 'run' ? runner.run('original') : runner.runStream('original', { onText });
+      const count = mode === 'run' ? 2 : 1;
+      if (mode === 'run') {
+        const help = await waitForProcess();
+        help.stdout.emit(
+          'data',
+          Buffer.from('  --output-format Output format (text, json, stream-json)\n')
+        );
+        help.emit('close', 0);
+      }
+      const first = await waitForProcess(count);
+      emit(first, { event: 'step_update', step_update: failed });
+      emit(first, {
+        event: 'step_update',
+        step_update: { step_type: 'agent_response', text_delta: 'Rejected' },
+      });
+      finish(first, 'Rejected');
+      const retry = await waitForProcess(count + 1);
+      const args = vi.mocked(spawn).mock.calls[count][1] as string[];
+      expect(args).toContain('stream-json');
+      expect(args[args.indexOf('--conversation') + 1]).toBe('session');
+      expect(args[args.indexOf('-p') + 1]).toContain('Retry that write');
+      finish(retry, 'done');
+      await expect(result).resolves.toMatchObject({ result: 'done' });
+      expect(onText.mock.calls.flat()).not.toContain('Rejected');
+      expect(spawn).toHaveBeenCalledTimes(count + 1);
+    });
+
+    it('stops after a second structured write failure and suppresses scheduled replay', async () => {
+      const runner = new AntigravityRunner({ workdir: '/work' });
+      const failedRun = runner.runStream('task', {}).catch((error) => error);
+      for (const attempt of [1, 2]) {
+        const proc = await waitForProcess(attempt);
+        emit(proc, { event: 'step_update', step_update: failed });
+        finish(proc, 'Rejected');
+      }
+      const error = await failedRun;
+      expect(formatAgentErrorForUser(error)).toContain('自動回復にも失敗');
+      expect(shouldRetryScheduledError(error)).toBe(false);
+      expect(await getProcesses()).toHaveLength(2);
+    });
+
+    it.each([
+      'quoted',
+      'different init',
+      'other tool',
+      'later tool',
+      'other conversation',
+      'hook',
+      'outside',
+      'timeout',
+    ])('does not retry on %s', async (reason) => {
+      const runner = new AntigravityRunner({ workdir: '/work' });
+      const result = runner.runStream('task', {});
+      const first = await waitForProcess();
+      if (reason === 'different init')
+        emit(first, { event: 'init', conversation_id: 'other', init: {} });
+      if (reason !== 'quoted')
+        emit(first, {
+          event: 'step_update',
+          step_update: {
+            ...failed,
+            tool_name: reason === 'other tool' ? 'read_file' : 'write_file',
+            tool_info:
+              reason === 'outside'
+                ? {
+                    parameters: { Path: '/outside/a.txt' },
+                    error: { message: detail.replace('/work/', '/outside/') },
+                  }
+                : failed.tool_info,
+          },
+        });
+      if (reason === 'later tool')
+        emit(first, {
+          event: 'step_update',
+          step_update: { step_type: 'tool', state: 'DONE', tool_name: 'write_file' },
+        });
+      const response = 'write_file: ' + detail;
+      finish(
+        first,
+        response,
+        reason === 'other conversation' ? 'other' : 'session',
+        reason === 'hook'
+          ? hookTermination.stderr
+          : reason === 'timeout'
+            ? '[agy] print timeout after 10s with turn in progress; returning partial output'
+            : ''
+      );
+      expect((await result).result).toContain(response);
+      expect(await getProcesses()).toHaveLength(1);
+    });
+  });
+
   describe('structured finished_reason', () => {
     describe.each(['run', 'stream'])('Agy diagnostics (%s)', (mode) => {
       it.each([0, 1])('redacts the API key in workspace write errors (exit %i)', async (code) => {

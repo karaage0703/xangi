@@ -36,7 +36,7 @@ import { configuredBackendCommand } from './setup/backend-executable.js';
 import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, relative, resolve, isAbsolute, sep } from 'node:path';
 
 export interface AntigravityOptions extends BaseRunnerOptions {
   platform?: ChatPlatform;
@@ -212,6 +212,7 @@ export class AntigravityRunner extends CliRunnerBase {
   private readonly apiKey = antigravityApiKey();
   private readonly apiModel = this.apiKey ? antigravityApiModel() : undefined;
   private modeCapability?: boolean;
+  private offersToolEvents = false;
   private readonly reportedDiagnostics = new WeakSet<AntigravityStderrError>();
   private slashCommandCapability?: boolean;
   private readonly slashCommandCapabilityProbes = new Map<
@@ -238,13 +239,14 @@ export class AntigravityRunner extends CliRunnerBase {
   private async buildArgs(
     prompt: string,
     options?: RunOptions,
-    outputFormat?: 'json' | 'stream-json'
+    outputFormat?: 'json' | 'stream-json',
+    disableSlashCommands?: boolean
   ): Promise<string[]> {
     const args: string[] = this.apiKey ? antigravityApiKeyArgs() : [];
     if (options?.secret)
       args.push('--log-file', process.platform === 'win32' ? 'NUL' : '/dev/null');
 
-    if (await this.supportsDisableSlashCommands(options?.channelId)) {
+    if (disableSlashCommands ?? (await this.supportsDisableSlashCommands(options?.channelId))) {
       args.push('--disable-slash-commands');
     }
 
@@ -445,6 +447,7 @@ export class AntigravityRunner extends CliRunnerBase {
             return;
           }
           if (code === 0) {
+            this.offersToolEvents = /^\s*--output-format\b.*\bstream-json\b/m.test(output);
             this.modeCapability = /^[ \t]*(?:-\w,[ \t]*)?--mode(?:[ \t=]|$)/m.test(output);
             finish(
               output.includes('--disable-slash-commands') ? 'supported' : 'unsupported',
@@ -582,6 +585,16 @@ export class AntigravityRunner extends CliRunnerBase {
     options?: RunOptions,
     attemptOptions: AntigravityAttemptOptions = {}
   ): Promise<RunResult> {
+    // Plain JSON omits tool failures when the final answer is successful.
+    // Use the existing help probe and keep the public run() result non-streaming.
+    const disableSlashCommands = await this.supportsDisableSlashCommands(options?.channelId);
+    if (
+      this.offersToolEvents &&
+      this.streamOutputCapability !== 'legacy' &&
+      this.outputCapability !== 'legacy'
+    ) {
+      return this.runStreamOnce(prompt, {}, options, attemptOptions);
+    }
     const fullPrompt = this.buildTaggedPrompt(prompt, this.systemPrompt, !options?.sessionId);
 
     this.logExecution('Executing', options);
@@ -598,7 +611,12 @@ export class AntigravityRunner extends CliRunnerBase {
 
     try {
       execution = await this.collectAntigravityOutput(
-        await this.buildArgs(fullPrompt, options, wantsJson ? 'json' : undefined),
+        await this.buildArgs(
+          fullPrompt,
+          options,
+          wantsJson ? 'json' : undefined,
+          disableSlashCommands
+        ),
         options?.channelId
       );
     } catch (error) {
@@ -786,6 +804,28 @@ export class AntigravityRunner extends CliRunnerBase {
     }
   }
 
+  private isWorkspaceWriteFailure(
+    tool: string,
+    input: Record<string, unknown>,
+    error: string
+  ): boolean {
+    if (
+      !/^(write_file|write_to_file)$/.test(tool) ||
+      !isAntigravityWorkspaceArtifactPathError(tool + ': ' + error)
+    )
+      return false;
+    const path = input.Path ?? input.TargetFile;
+    if (
+      typeof path !== 'string' ||
+      !path ||
+      !error.includes(path + ' is not a valid artifact path')
+    )
+      return false;
+    const root = this.workdir || process.cwd();
+    const target = relative(root, resolve(root, path));
+    return !!target && target !== '..' && !target.startsWith('..' + sep) && !isAbsolute(target);
+  }
+
   protected createStreamParser(callbacks: StreamCallbacks): CliStreamParser {
     const models = new ProviderModels(callbacks.onModel);
     let fullText = '';
@@ -794,6 +834,15 @@ export class AntigravityRunner extends CliRunnerBase {
     let errorDetail: string | undefined;
     let sawErrorResult = false;
     let lastToolError: string | undefined;
+    let initialConversationId: string | undefined;
+    let pendingWrite: { id: string; detail: string; textOffset: number } | undefined;
+    // Hold back the rejection message until we know whether recovery will replace it.
+    const flushPendingWrite = () => {
+      if (!pendingWrite) return;
+      const text = fullText.slice(pendingWrite.textOffset);
+      pendingWrite = undefined;
+      if (text) callbacks.onText?.(text, fullText);
+    };
     let sawResult = false;
     let finalResponse: AntigravityJsonResponse | undefined;
     let emptySuccess = false;
@@ -847,6 +896,7 @@ export class AntigravityRunner extends CliRunnerBase {
 
         if (event.event === 'init') {
           sessionId = event.init?.conversation_id ?? sessionId;
+          initialConversationId ??= sessionId || undefined;
           if (!backendReady) {
             backendReady = true;
             callbacks.onBackendReady?.();
@@ -861,12 +911,14 @@ export class AntigravityRunner extends CliRunnerBase {
 
           if (step.step_type === 'agent_response' && typeof step.text_delta === 'string') {
             fullText += step.text_delta;
-            if (step.text_delta) {
+            if (step.text_delta && !pendingWrite) {
               callbacks.onText?.(step.text_delta, fullText);
             }
           }
 
           if (step.step_type === 'tool') {
+            // A later tool may have fixed the write or produced other side effects.
+            flushPendingWrite();
             sawTool = true;
             const toolName = step.tool_name ?? step.tool_info?.name ?? 'tool';
             const input = this.toRecord(step.tool_info?.parameters);
@@ -882,6 +934,13 @@ export class AntigravityRunner extends CliRunnerBase {
 
             if (step.state === 'ERROR') {
               lastToolError = this.extractToolError(step.tool_info?.error, toolName);
+              if (sessionId && this.isWorkspaceWriteFailure(toolName, input, lastToolError)) {
+                pendingWrite = {
+                  id: sessionId,
+                  detail: redactGeminiApiKey(lastToolError, this.apiKey),
+                  textOffset: fullText.length,
+                };
+              }
             }
           }
           return undefined;
@@ -933,7 +992,7 @@ export class AntigravityRunner extends CliRunnerBase {
           if (response.startsWith(fullText)) {
             const remaining = response.slice(fullText.length);
             fullText = response;
-            if (remaining) callbacks.onText?.(remaining, fullText);
+            if (remaining && !pendingWrite) callbacks.onText?.(remaining, fullText);
           } else if (response !== fullText) {
             // The final response is canonical. Do not emit it again after already emitted deltas.
             fullText = response;
@@ -977,6 +1036,20 @@ export class AntigravityRunner extends CliRunnerBase {
           throw streamFailure(conversationError, stderrError);
         }
         const denialNotice = this.withDeniedActions({ denied_actions: deniedActions });
+        if (
+          pendingWrite &&
+          finalResponse?.status === 'SUCCESS' &&
+          pendingWrite.id === sessionId &&
+          (!initialConversationId || initialConversationId === sessionId) &&
+          !denialNotice &&
+          !hasPartialOutputTimeout(stderr, finalResponse.finished_reason) &&
+          stderrError?.reason !== 'print_timeout' &&
+          !/AGY_HOOK_BLOCKED/i.test(stderr) &&
+          !/AGY_HOOK_BLOCKED/i.test(pendingWrite.detail)
+        ) {
+          throw new AntigravityWorkspaceWriteError('error', pendingWrite.detail, sessionId);
+        }
+        flushPendingWrite();
         if (
           !hasPartialOutputTimeout(stderr, finalResponse?.finished_reason) &&
           !denialNotice &&
