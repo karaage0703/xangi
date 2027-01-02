@@ -890,8 +890,8 @@ export class AntigravityRunner extends CliRunnerBase {
         if (event.event === 'result' && event.result) {
           sawResult = true;
           const result = event.result;
-          finalResponse = result;
           sessionId = result.conversation_id ?? sessionId;
+          finalResponse = { ...result, conversation_id: sessionId };
 
           // Wait for close so stderr diagnostics and process ownership are finalized before rejection.
           if (
@@ -1303,15 +1303,18 @@ export class AntigravityRunner extends CliRunnerBase {
       const providerError =
         typeof response.error === 'string' ? response.error : response.error?.message;
       if (
-        reason === 'error' &&
         typeof providerError === 'string' &&
         isAntigravityWorkspaceArtifactPathError(providerError) &&
-        !/AGY_HOOK_BLOCKED/i.test(providerError) &&
-        !/AGY_HOOK_BLOCKED/i.test(stderr) &&
-        !reportsUnsupportedOutputFormat(providerError) &&
         stderrError?.reason !== 'print_timeout'
       ) {
-        return new AntigravityWorkspaceWriteError(
+        // Older results can omit finished_reason. Keep blocked writes out of legacy recovery.
+        const WriteError =
+          /AGY_HOOK_BLOCKED/i.test(providerError) ||
+          /AGY_HOOK_BLOCKED/i.test(stderr) ||
+          reportsUnsupportedOutputFormat(providerError)
+            ? AntigravityTurnError
+            : AntigravityWorkspaceWriteError;
+        return new WriteError(
           'error',
           redactGeminiApiKey(providerError, this.apiKey),
           response.conversation_id,

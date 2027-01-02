@@ -1903,13 +1903,15 @@ describe('AntigravityRunner', () => {
     });
 
     it.each(
-      ['run', 'stream'].flatMap((mode) => [
-        { mode, id: 'existing', stderr: hookTermination.stderr },
-        { mode, id: 'other', stderr: '' },
-      ])
+      ['run', 'stream'].flatMap((mode) =>
+        [undefined, 'error'].flatMap((reason) => [
+          { mode, reason, id: 'existing', stderr: hookTermination.stderr },
+          { mode, reason, id: 'other', stderr: '' },
+        ])
+      )
     )(
-      'does not continue a blocked or mismatched write ($mode, $id)',
-      async ({ mode, id, stderr }) => {
+      'does not continue a blocked or mismatched write ($mode, $id, $reason)',
+      async ({ mode, reason, id, stderr }) => {
         const runner = new AntigravityRunner({});
         const options = { sessionId: 'existing' };
         const promise =
@@ -1919,7 +1921,7 @@ describe('AntigravityRunner', () => {
         emitResult(proc, mode, {
           status: 'ERROR',
           conversation_id: id,
-          finished_reason: 'error',
+          finished_reason: reason,
           error:
             'write_file: /workspace/a.md is not a valid artifact path; artifacts must be in /brain/existing/.',
         });
@@ -3120,7 +3122,7 @@ describe('AntigravityRunner', () => {
         })}\n${JSON.stringify({
           event: 'result',
           result: {
-            conversation_id: 'conv-stream-write',
+            // Only the init event identifies this conversation.
             status: 'ERROR',
             response: '',
             finished_reason: reason,
