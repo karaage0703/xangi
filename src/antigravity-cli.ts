@@ -24,6 +24,7 @@ import { clearManagedCliProcess, registerManagedCliProcess } from './cli-process
 import {
   AntigravityTimeoutError,
   AntigravityTurnError,
+  AntigravityWorkspaceWriteError,
   formatErrorDiagnostic,
   isNonRetryableError,
   isTransientNetworkError,
@@ -35,7 +36,7 @@ import { configuredBackendCommand } from './setup/backend-executable.js';
 import { spawn } from 'node:child_process';
 import { readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, basename } from 'node:path';
+import { join, basename, relative, resolve, isAbsolute, sep } from 'node:path';
 
 export interface AntigravityOptions extends BaseRunnerOptions {
   platform?: ChatPlatform;
@@ -119,6 +120,14 @@ const CONVERSATION_RESTART_NOTICE = '以前の会話が見つからないため�
 
 class AntigravityMissingConversationError extends AntigravityTurnError {}
 
+function markWriteRecoveryFailure(error: unknown): void {
+  preventScheduledReplay(error);
+  if (error instanceof AntigravityWorkspaceWriteError) error.recoveryFailed = true;
+}
+
+const AUTH_FAILURE = 'authentication failed or timed out';
+const INVALID_API_KEY = /\b(?:API_KEY_INVALID|API key not valid)\b/i;
+
 function preTurnMissingConversation(
   response: AntigravityJsonResponse | null | undefined,
   cause: unknown
@@ -164,8 +173,8 @@ function withPrintTimeoutNotice(text: string, stderr: string, finishedReason?: u
     : text;
 }
 const WORKSPACE_WRITE_SYSTEM_GUIDANCE = `## Antigravity workspace file writes
-When calling write_to_file for a normal file in the current workspace, omit ArtifactMetadata entirely. ArtifactMetadata is reserved for Antigravity's internal artifact directory, not workspace files.`;
-const WORKSPACE_WRITE_RECOVERY_PROMPT = `The preceding write_to_file call failed because ArtifactMetadata was attached to a normal workspace path. Continue the same task from that failed write only. Retry that write without the ArtifactMetadata field and preserve the requested workspace path. Do not repeat completed tool calls or external side effects. Then finish the task normally.`;
+When writing a normal file in the current workspace, omit ArtifactMetadata entirely. ArtifactMetadata is reserved for Antigravity's internal artifact directory, not workspace files.`;
+const WORKSPACE_WRITE_RECOVERY_PROMPT = `The preceding file write failed because ArtifactMetadata was attached to a normal workspace path. Continue the same task from that failed write only. Retry that write without the ArtifactMetadata field and preserve the requested workspace path. Do not repeat completed tool calls or external side effects. Then finish the task normally.`;
 
 interface AntigravityOutputError extends Error {
   antigravityStdout?: string;
@@ -203,6 +212,7 @@ export class AntigravityRunner extends CliRunnerBase {
   private readonly apiKey = antigravityApiKey();
   private readonly apiModel = this.apiKey ? antigravityApiModel() : undefined;
   private modeCapability?: boolean;
+  private offersToolEvents = false;
   private readonly reportedDiagnostics = new WeakSet<AntigravityStderrError>();
   private slashCommandCapability?: boolean;
   private readonly slashCommandCapabilityProbes = new Map<
@@ -229,13 +239,14 @@ export class AntigravityRunner extends CliRunnerBase {
   private async buildArgs(
     prompt: string,
     options?: RunOptions,
-    outputFormat?: 'json' | 'stream-json'
+    outputFormat?: 'json' | 'stream-json',
+    disableSlashCommands?: boolean
   ): Promise<string[]> {
     const args: string[] = this.apiKey ? antigravityApiKeyArgs() : [];
     if (options?.secret)
       args.push('--log-file', process.platform === 'win32' ? 'NUL' : '/dev/null');
 
-    if (await this.supportsDisableSlashCommands(options?.channelId)) {
+    if (disableSlashCommands ?? (await this.supportsDisableSlashCommands(options?.channelId))) {
       args.push('--disable-slash-commands');
     }
 
@@ -436,6 +447,7 @@ export class AntigravityRunner extends CliRunnerBase {
             return;
           }
           if (code === 0) {
+            this.offersToolEvents = /^\s*--output-format\b.*\bstream-json\b/m.test(output);
             this.modeCapability = /^[ \t]*(?:-\w,[ \t]*)?--mode(?:[ \t=]|$)/m.test(output);
             finish(
               output.includes('--disable-slash-commands') ? 'supported' : 'unsupported',
@@ -486,7 +498,7 @@ export class AntigravityRunner extends CliRunnerBase {
       const response = this.parseResponse(stdoutOnError);
       const terminated =
         preTurnMissingConversation(response, error) ??
-        this.finishedReasonError(response ?? {}, stderrDiagnostic, error);
+        this.finishedReasonError(response ?? {}, stderrDiagnostic, { cause: error, stderr });
       const outputError = (terminated ?? error) as AntigravityOutputError;
       outputError.antigravityStderr = stderr;
       if (outputError instanceof AntigravityTimeoutError) {
@@ -562,7 +574,7 @@ export class AntigravityRunner extends CliRunnerBase {
           { recordPrompt: false }
         );
       } catch (recoveryError) {
-        preventScheduledReplay(recoveryError);
+        markWriteRecoveryFailure(recoveryError);
         throw recoveryError;
       }
     }
@@ -573,6 +585,16 @@ export class AntigravityRunner extends CliRunnerBase {
     options?: RunOptions,
     attemptOptions: AntigravityAttemptOptions = {}
   ): Promise<RunResult> {
+    // Plain JSON omits tool failures when the final answer is successful.
+    // Use the existing help probe and keep the public run() result non-streaming.
+    const disableSlashCommands = await this.supportsDisableSlashCommands(options?.channelId);
+    if (
+      this.offersToolEvents &&
+      this.streamOutputCapability !== 'legacy' &&
+      this.outputCapability !== 'legacy'
+    ) {
+      return this.runStreamOnce(prompt, {}, options, attemptOptions);
+    }
     const fullPrompt = this.buildTaggedPrompt(prompt, this.systemPrompt, !options?.sessionId);
 
     this.logExecution('Executing', options);
@@ -589,7 +611,12 @@ export class AntigravityRunner extends CliRunnerBase {
 
     try {
       execution = await this.collectAntigravityOutput(
-        await this.buildArgs(fullPrompt, options, wantsJson ? 'json' : undefined),
+        await this.buildArgs(
+          fullPrompt,
+          options,
+          wantsJson ? 'json' : undefined,
+          disableSlashCommands
+        ),
         options?.channelId
       );
     } catch (error) {
@@ -688,7 +715,7 @@ export class AntigravityRunner extends CliRunnerBase {
             { recordPrompt: false }
           );
         } catch (recoveryError) {
-          preventScheduledReplay(recoveryError);
+          markWriteRecoveryFailure(recoveryError);
           return notifyFailure(recoveryError);
         }
       }
@@ -777,6 +804,28 @@ export class AntigravityRunner extends CliRunnerBase {
     }
   }
 
+  private isWorkspaceWriteFailure(
+    tool: string,
+    input: Record<string, unknown>,
+    error: string
+  ): boolean {
+    if (
+      !/^(write_file|write_to_file)$/.test(tool) ||
+      !isAntigravityWorkspaceArtifactPathError(tool + ': ' + error)
+    )
+      return false;
+    const path = input.Path ?? input.TargetFile;
+    if (
+      typeof path !== 'string' ||
+      !path ||
+      !error.includes(path + ' is not a valid artifact path')
+    )
+      return false;
+    const root = this.workdir || process.cwd();
+    const target = relative(root, resolve(root, path));
+    return !!target && target !== '..' && !target.startsWith('..' + sep) && !isAbsolute(target);
+  }
+
   protected createStreamParser(callbacks: StreamCallbacks): CliStreamParser {
     const models = new ProviderModels(callbacks.onModel);
     let fullText = '';
@@ -785,6 +834,15 @@ export class AntigravityRunner extends CliRunnerBase {
     let errorDetail: string | undefined;
     let sawErrorResult = false;
     let lastToolError: string | undefined;
+    let initialConversationId: string | undefined;
+    let pendingWrite: { id: string; detail: string; textOffset: number } | undefined;
+    // Hold back the rejection message until we know whether recovery will replace it.
+    const flushPendingWrite = () => {
+      if (!pendingWrite) return;
+      const text = fullText.slice(pendingWrite.textOffset);
+      pendingWrite = undefined;
+      if (text) callbacks.onText?.(text, fullText);
+    };
     let sawResult = false;
     let finalResponse: AntigravityJsonResponse | undefined;
     let emptySuccess = false;
@@ -838,6 +896,7 @@ export class AntigravityRunner extends CliRunnerBase {
 
         if (event.event === 'init') {
           sessionId = event.init?.conversation_id ?? sessionId;
+          initialConversationId ??= sessionId || undefined;
           if (!backendReady) {
             backendReady = true;
             callbacks.onBackendReady?.();
@@ -852,12 +911,14 @@ export class AntigravityRunner extends CliRunnerBase {
 
           if (step.step_type === 'agent_response' && typeof step.text_delta === 'string') {
             fullText += step.text_delta;
-            if (step.text_delta) {
+            if (step.text_delta && !pendingWrite) {
               callbacks.onText?.(step.text_delta, fullText);
             }
           }
 
           if (step.step_type === 'tool') {
+            // A later tool may have fixed the write or produced other side effects.
+            flushPendingWrite();
             sawTool = true;
             const toolName = step.tool_name ?? step.tool_info?.name ?? 'tool';
             const input = this.toRecord(step.tool_info?.parameters);
@@ -873,6 +934,13 @@ export class AntigravityRunner extends CliRunnerBase {
 
             if (step.state === 'ERROR') {
               lastToolError = this.extractToolError(step.tool_info?.error, toolName);
+              if (sessionId && this.isWorkspaceWriteFailure(toolName, input, lastToolError)) {
+                pendingWrite = {
+                  id: sessionId,
+                  detail: redactGeminiApiKey(lastToolError, this.apiKey),
+                  textOffset: fullText.length,
+                };
+              }
             }
           }
           return undefined;
@@ -881,8 +949,8 @@ export class AntigravityRunner extends CliRunnerBase {
         if (event.event === 'result' && event.result) {
           sawResult = true;
           const result = event.result;
-          finalResponse = result;
           sessionId = result.conversation_id ?? sessionId;
+          finalResponse = { ...result, conversation_id: sessionId };
 
           // Wait for close so stderr diagnostics and process ownership are finalized before rejection.
           if (
@@ -894,9 +962,10 @@ export class AntigravityRunner extends CliRunnerBase {
           if (result.status === 'ERROR') {
             sawErrorResult = true;
             errorDetail = this.extractErrorMessage(result);
-            // Wait for late AGY_ERROR hints only when retry/recovery is possible.
+            // Authentication diagnostics can arrive on stderr after the result.
             if (
               !errorDetail ||
+              errorDetail === AUTH_FAILURE ||
               isTransientNetworkError(errorDetail) ||
               isAntigravityWorkspaceArtifactPathError(errorDetail)
             )
@@ -923,7 +992,7 @@ export class AntigravityRunner extends CliRunnerBase {
           if (response.startsWith(fullText)) {
             const remaining = response.slice(fullText.length);
             fullText = response;
-            if (remaining) callbacks.onText?.(remaining, fullText);
+            if (remaining && !pendingWrite) callbacks.onText?.(remaining, fullText);
           } else if (response !== fullText) {
             // The final response is canonical. Do not emit it again after already emitted deltas.
             fullText = response;
@@ -954,7 +1023,7 @@ export class AntigravityRunner extends CliRunnerBase {
           throw new Error('Antigravity CLI stream ended without a result event');
         }
         const terminated = finalResponse
-          ? this.finishedReasonError(finalResponse, stderrError)
+          ? this.finishedReasonError(finalResponse, stderrError, { stderr })
           : undefined;
         if (terminated) {
           throw stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
@@ -967,6 +1036,20 @@ export class AntigravityRunner extends CliRunnerBase {
           throw streamFailure(conversationError, stderrError);
         }
         const denialNotice = this.withDeniedActions({ denied_actions: deniedActions });
+        if (
+          pendingWrite &&
+          finalResponse?.status === 'SUCCESS' &&
+          pendingWrite.id === sessionId &&
+          (!initialConversationId || initialConversationId === sessionId) &&
+          !denialNotice &&
+          !hasPartialOutputTimeout(stderr, finalResponse.finished_reason) &&
+          stderrError?.reason !== 'print_timeout' &&
+          !/AGY_HOOK_BLOCKED/i.test(stderr) &&
+          !/AGY_HOOK_BLOCKED/i.test(pendingWrite.detail)
+        ) {
+          throw new AntigravityWorkspaceWriteError('error', pendingWrite.detail, sessionId);
+        }
+        flushPendingWrite();
         if (
           !hasPartialOutputTimeout(stderr, finalResponse?.finished_reason) &&
           !denialNotice &&
@@ -1013,12 +1096,11 @@ export class AntigravityRunner extends CliRunnerBase {
           (!backendReady && !sawStepUpdate
             ? preTurnMissingConversation(finalResponse, error)
             : undefined) ??
-          this.finishedReasonError(
-            finalResponse ?? { conversation_id: sessionId },
-            stderrError,
-            error,
-            fullText
-          );
+          this.finishedReasonError(finalResponse ?? { conversation_id: sessionId }, stderrError, {
+            cause: error,
+            streamedText: fullText,
+            stderr,
+          });
         if (terminated) {
           return stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
         }
@@ -1077,7 +1159,7 @@ export class AntigravityRunner extends CliRunnerBase {
       }
 
       this.outputCapability = 'json';
-      const terminated = this.finishedReasonError(response, stderrError);
+      const terminated = this.finishedReasonError(response, stderrError, { stderr });
       if (terminated) {
         throw stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
       }
@@ -1248,6 +1330,11 @@ export class AntigravityRunner extends CliRunnerBase {
     error: unknown,
     options?: RunOptions
   ): string | undefined {
+    // Continue only the failed write, never replay the whole terminated turn.
+    if (error instanceof AntigravityWorkspaceWriteError) {
+      if (options?.sessionId && error.sessionId && options.sessionId !== error.sessionId) return;
+      return error.sessionId || options?.sessionId;
+    }
     if (isNonRetryableError(error)) return undefined;
     if (!isAntigravityWorkspaceArtifactPathError(error)) return undefined;
     if (error instanceof AntigravityConversationError && error.conversationId) {
@@ -1272,14 +1359,70 @@ export class AntigravityRunner extends CliRunnerBase {
   private finishedReasonError(
     response: AntigravityJsonResponse,
     stderrError?: AntigravityStderrError,
-    cause?: unknown,
-    streamedText = ''
+    {
+      cause,
+      streamedText = '',
+      stderr = '',
+    }: { cause?: unknown; streamedText?: string; stderr?: string } = {}
   ): AntigravityTurnError | undefined {
     const reason = hasFinishedReason(response.finished_reason)
       ? response.finished_reason
       : stderrError?.reason === 'print_timeout'
         ? 'print_timeout'
         : undefined;
+    if (response.status === 'ERROR' && (reason === 'error' || reason === undefined)) {
+      const detail = this.extractErrorMessage(response);
+      // Only trust explicit error fields, not model text or arbitrary tool stderr.
+      const providerError =
+        typeof response.error === 'string' ? response.error : response.error?.message;
+      if (
+        typeof providerError === 'string' &&
+        isAntigravityWorkspaceArtifactPathError(providerError) &&
+        stderrError?.reason !== 'print_timeout'
+      ) {
+        // Older results can omit finished_reason. Keep blocked writes out of legacy recovery.
+        const WriteError =
+          /AGY_HOOK_BLOCKED/i.test(providerError) ||
+          /AGY_HOOK_BLOCKED/i.test(stderr) ||
+          reportsUnsupportedOutputFormat(providerError)
+            ? AntigravityTurnError
+            : AntigravityWorkspaceWriteError;
+        return new WriteError(
+          'error',
+          redactGeminiApiKey(providerError, this.apiKey),
+          response.conversation_id,
+          {
+            cause,
+          }
+        );
+      }
+      // Agy's JSON alone cannot distinguish missing credentials from an auth timeout.
+      const invalidKey =
+        this.apiKey &&
+        ((typeof providerError === 'string' && INVALID_API_KEY.test(providerError)) ||
+          INVALID_API_KEY.test(stderrError?.short_error ?? ''));
+      if (
+        invalidKey ||
+        (providerError === AUTH_FAILURE && /^Error: authentication required\./im.test(stderr))
+      ) {
+        return new AntigravityTurnError(
+          'error',
+          this.apiKey
+            ? 'Gemini APIキーの認証に失敗しました。GEMINI_API_KEY の設定を確認してください。'
+            : 'Agyの認証が必要です。実行環境で agy login を実行するか、Gemini APIキーの設定を確認してください。',
+          response.conversation_id,
+          { cause }
+        );
+      }
+      if (detail === 'The response was blocked by content safety filters.') {
+        return new AntigravityTurnError(
+          'error',
+          '安全フィルターにより回答がブロックされました。依頼内容を見直してください。',
+          response.conversation_id,
+          { cause }
+        );
+      }
+    }
     if (!hasFinishedReason(reason) || (reason === 'print_timeout' && cause === undefined)) return;
     if (reason === 'print_timeout') {
       return new AntigravityTimeoutError(

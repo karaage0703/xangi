@@ -850,7 +850,7 @@ XANGI_ACCOUNTS=[{"backend":"codex","id":"A","home":"/srv/ai/codex-01"},{"backend
 
 Discord・Webでは`/backend models [type]`、Slackでは同じ`/backend models [type]`、Telegram・LINEでは`/models [backend]`でモデル一覧を取得します。引数を省略すると `ALLOWED_BACKENDS` に含まれる全バックエンド、指定するとそのバックエンドだけを表示します。閲覧専用で、現在のバックエンドやモデル設定は変更しません。
 
-モデル一覧は、各CLIが提供する公式の一覧取得機能から現在のアカウントで利用可能なモデルを動的取得します。Codexは`app-server model/list`、Cursorは`cursor-agent models`、Grokは`grok models`、OpenCodeは`opencode models`、AntigravityはAgy 1.1.12以降の`agy --output-format json models`を使用します。旧Agyが`--output-format`を明示的に拒否する場合は`agy models`へフォールバックし、タブ区切り形式と従来の1列形式を受理します。Local LLMはOllamaの`/api/tags`またはOpenAI互換の`/v1/models`を使用します。Claude Codeは会話を送信せずに `stream-json` の初期化応答からモデル候補を取得します。説明の先頭にモデル名とバージョンがある場合、Web・Discordの候補名にも表示します。たとえば `Opus 5.6 (opus)` の選択値は `opus` で、バージョンは固定されません。別の版はCLIが個別の候補として返した場合に選べます。取得に失敗した場合、固定のモデル名は補いません。
+モデル一覧は、各CLIが提供する公式の一覧取得機能から現在のアカウントで利用可能なモデルを動的取得します。Codexは`app-server model/list`、Cursorは`cursor-agent models`、Grokは`grok models`、OpenCodeは`opencode models`、AntigravityはAgyの `agy --output-format json models` を使用します。Local LLMはOllamaの`/api/tags`またはOpenAI互換の`/v1/models`を使用します。Claude Codeは会話を送信せずに `stream-json` の初期化応答からモデル候補を取得します。説明の先頭にモデル名とバージョンがある場合、Web・Discordの候補名にも表示します。たとえば `Opus 5.6 (opus)` の選択値は `opus` で、バージョンは固定されません。別の版はCLIが個別の候補として返した場合に選べます。取得に失敗した場合、固定のモデル名は補いません。
 
 Webのスラッシュコマンドパレットでは、`/backend set`でbackendを選ぶと同じ動的取得結果からmodel候補を表示し、modelを選ぶとその組み合わせで利用可能なeffort候補を表示します。Web Project設定のmodel / effort候補も同じ取得結果を使用します。
 
@@ -1987,95 +1987,22 @@ Grok CLI backend は xAI の `grok` コマンドを使用します。非対話�
 
 ### Antigravity CLI（`AGENT_BACKEND=antigravity` 時）
 
-Google AI StudioのAPIキーで利用するには、xangiの `.env` または「接続とAPIキー」／ `xangi settings` に `GEMINI_API_KEY` を設定し、xangiを再起動してください。有効な設定値がなければ、従来どおりAgyの認証設定を使います。画面から保存したキーを一時的に使わない場合は、実行環境または `.env` に `GEMINI_API_KEY=` を明示して再起動してください。キーを指定した場合は、通常応答・ストリーミング・モデル一覧取得で、Agyにセッション限定の `--settings '{"modelProvider":"gemini"}'` と環境変数を渡します。Agyの保存済み設定は変更せず、認証失敗時にアカウントログインへ切り替えません。この設定には `--settings` とAPIキー認証に対応したAgyが必要です。 [Agy公式認証ガイド](https://antigravity.google/docs/install#using-a-gemini-api-key)
+[Antigravity CLI](https://antigravity.google/docs/install) をインストールし、xangiを実行するユーザーで次のどちらかを設定します。
 
-セットアップと `xangi rescue` でも保存済みキーを読み込み、同じ認証指定を使います。CLIでも `.env` の値を優先し、明示した空欄で保存済みキーを無効にできます。
+- **個人アカウント**　`agy login` でログインします。SSH接続時は `agy login --no-browser`、状態の確認には `agy login --status` を使います。
+- **Gemini API**　「接続とAPIキー」または `.env` に `GEMINI_API_KEY` を設定し、xangiを再起動します。キーが優先され、[料金と利用枠](https://aistudio.google.com/docs/pricing)はAPIプロジェクトに適用されます。個人アカウントに戻すには `.env` に `GEMINI_API_KEY=` と明記して再起動します。
 
-APIで使うモデルを指定する場合は、`.env` に `ANTIGRAVITY_API_MODEL=gemini-3.5-flash-lite` のようにGemini APIのモデルIDを設定します。キーが有効な場合だけ、そのモデルをAgyへセッション限定で登録し、通常応答・ストリーミング・setup／rescueの既定として明示指定します。会話で選択したモデルがある場合はそちらを優先します。Agyの共有設定ファイルや起動アダプターは不要です。未指定時は従来のAgyモデル選択を維持します。Agy 1.6.2以降、Gemini APIキー利用時の既定モデルは推奨順位が最上位のGeminiモデルです。推奨モデルの変更による動作や料金の変化を避けたい場合は、利用できるモデルIDを明示してください。
+**モデルと権限**
 
-モデル一覧にも指定モデルを含め、Discordでは既定モデルを25件の候補上限より先に表示します。他のモデルも名前の一部を入力して絞り込めます。無料キーで全モデルが使えるわけではありません。モデル別の[料金](https://aistudio.google.com/docs/pricing)とプロジェクトの利用上限を確認してください。無料枠が0のモデルは、キーを登録しても利用できません。
+- `/models antigravity` でモデルを選びます。「モデルIDで指定」と表示されたら、effortは空欄にします。API利用時の既定モデルは `ANTIGRAVITY_API_MODEL` で指定できます。
+- 既定ではAgyの実行モードを引き継ぎます。固定する場合は `ANTIGRAVITY_MODE` に `accept-edits`、`auto`、`plan` のいずれかを指定します。
+- 既定の `SKIP_PERMISSIONS=true` はツールの承認を省略します。信頼できる個人用の作業環境に限って使ってください。`auto` でツールの審査を有効にするには `SKIP_PERMISSIONS=false` にします。
 
-シェルから継承した `GEMINI_API_KEY` も対象です。キーが有効なとき、または既定バックエンドがAntigravityのときは、起動ログにAgyの認証方式を表示します。保存済みのキーを空欄の環境設定で無効にしている場合は、「接続とAPIキー」にその状態を表示します。
+**困ったとき**
 
-APIキーの利用枠・課金はGemini APIプロジェクトに紐づきます。キー設定時はMonitorでAgyの個人契約枠を取得せず、statuslineの個人契約枠も表示しません。キーを外せば従来の表示方法に戻ります。認証方式を切り替えた場合など、Agyが以前の会話を見つけられず、依頼の処理を始めていないと確認できた場合に限り、xangiは会話履歴を引き継がずに同じ依頼を1回だけ再実行し、回答にその旨を表示します。その他の理由で再開できない場合は、新規会話を開始してください。xangiで技術的に選べる認証方式がすべての契約で利用できるわけではありません。[公式FAQ](https://antigravity.google/docs/faq)と利用規約を確認してください。
-
-Agy 1.5.7以降は、実行モードが未保存の場合、対応アカウントではヘッドレス実行もAutoで始まります。従来のDefaultを維持するには、`ANTIGRAVITY_MODE`を未指定にし、xangiと同じOSユーザーでAgyの `/config` → Agent Mode → Default を選びます（`agentMode: ""` が保存されます）。更新後は無人実行の代表タスクで権限の挙動を確認してください。`SKIP_PERMISSIONS=true`でも、保護対象コマンドや管理者ポリシーによる承認要件がなくなるわけではありません。
-
-`/models antigravity` で「モデルIDで指定」と表示された場合は、一覧にあるモデルIDを選び、effortは未指定にしてください。Agy 1.6.0で確認した例は Gemini 4 Neon（`gemini-4-neon-xhigh`）と Hydrogen（`gemini-4-hydrogen-xhigh`）です。Low・Medium・Highも、対応するモデルID（例：`gemini-4-neon-high`）を選び、effortを未指定にすれば、その強度で実行できます。`agy --help` にある `none` / `xhigh` / `max` が全モデルで使えるとは限らないため、xangiのAntigravity向け独立effort設定は `low` / `medium` / `high` に限定しています。
-
-[Agy 1.6.4](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.6.4)では、非対話セッションを `/resume` と `agy agentview` に表示するかを「Show Headless Sessions」（`showHeadlessSessions`、既定はオン）で選べます。オフでもID指定で再開できます。1.6.4以降に開始した非対話セッションは、対話CLIまたはACPでメッセージを送るまで、会話検索・ACPの `session/list`・Remote Controlの一覧と通知には出ません。xangiはID指定で再開するため設定変更は不要です。
-
-1.6.0の共有サーバー（`--server`）はローカルの対話セッション専用で、`-p` との併用は拒否されます。xangiのためにサーバーを起動したり、共有設定を変更したりする必要はありません。macOS / Linuxでは次の任意テストで、明示指定の拒否と、共有設定 `off` / `attach` / `auto-start` でのJSON・stream-json出力後のサーバー状態を確認できます。一時HOMEとダミーキーで組み込みの `/config` を使い、モデルには依頼しません。
-
-以下のテストには **Agy 1.6.0以降** が必要です。
-
-```sh
-XANGI_TEST_AGY_SHARED_SERVER="$(command -v agy)" npx vitest run tests/antigravity-shared-server.test.ts
-```
-
-タイムアウトの共通エラー通知は短文とし、途中回答を含めません。Discordの通常応答は途中回答を明示的に添え、2,000文字を超える場合は「…（以下省略）」を表示します。Telegramの通常応答は途中回答を分割して送ります。スケジュールやその他のコマンドの共通エラー通知は短文のみです。途中回答とJSONの生出力はErrorの通常のログ出力・JSON化には含めません。stderrの未知の `AGY_ERROR.reason` は診断用に保持するだけで、終了理由や再試行禁止とはみなしません。
-
-Agy 1.5.0以降のprint timeoutは終了コード3の失敗として扱い、自動再試行しません。JSON / stream-jsonの `finished_reason: print_timeout` を通常エラーと区別し、返された途中回答と未完了の通知を一緒に表示します。最終本文が空のstreamでは受信済みの差分を残します。`AGY_ERROR` の `reason` と検証済み診断情報（終了タスク名が本文に含まれる場合はその情報も）を保持します。途中回答はチャット側の表示上限に従います。失敗した会話IDは診断用に保持しますが、新しいチャンネルの会話として自動登録・再開しません。
-
-1.5.0はtimeout未指定時の隠れた30分制限を撤廃しましたが、xangiは引き続き明示的な `--print-timeout` と自身の実行期限を使います。旧版の終了コード0・`SUCCESS`＋途中回答は互換性のため従来の未完了通知付き回答として返します。
-
-既定のprint timeoutの余裕は起動・終了処理のためのもので、途中回答の取得を保証するものではありません。MCP初期化などが余裕時間を超える環境では、`ANTIGRAVITY_PRINT_TIMEOUT`をさらに短く調整してください。明示した値はそのまま使用します。
-
-Agy 1.1.28はprint timeout時に途中回答を返し、終了コード0・`SUCCESS`になる場合があります。xangiはstderrの `[agy] print timeout after ... with turn in progress; returning partial output` を終了時に確認し、本文と会話IDを保持して「時間上限に達したため未完了」と通知します。空本文でも通知を返します。非ゼロ終了、通常のエラー、最終resultの欠落は従来どおりエラーです。途中回答を受け取った場合は同じ会話で続きを依頼してください。自動再送はしません。
-
-1.1.28からURL取得も既定では承認が必要です。無人実行で拒否された場合は未実行操作の通知を確認し、Agyの対話モードの権限設定・承認画面で必要なURLへのアクセスを許可してから再依頼してください。すべての権限を省略する設定へ自動変更はしません。設定後は同じ実行ユーザー・作業ディレクトリで目的のURLだけを読む依頼を試し、拒否されないことを確認してください。
-
-1.1.28は一時的なAPIエラーを以前より長く再試行します。時間不足が続く場合はxangiの `TIMEOUT_MS` とAgyの `ANTIGRAVITY_PRINT_TIMEOUT` の両方を確認してください。後者が未指定なら、xangiの期限から30秒（短い処理では全体の10%）を差し引きます。xangi側の期限が先に到達するとプロセスが終了されるため、Agyの途中回答通知を必ず受け取りたい場合はAgy側を短めに設定し、終了処理の余裕を設けてください（例: `TIMEOUT_MS=1800000`、`ANTIGRAVITY_PRINT_TIMEOUT=1740s`）。余裕時間は環境に合わせて調整します。
-
-Agy 1.1.27以降のJSON / stream-json最終結果に`denied_actions`がある場合、回答本文に権限不足で未実行となった操作の通知を追加します。`SUCCESS`でも本文が空なら、この通知を回答として返します。通知のためにタスクを再実行したり、権限を自動変更したりはしません。旧版でこのフィールドがない場合は従来どおりです。
-
-個人ログインの場合、Agy 1.5.28以降では `agy login --status` で認証状態を確認できます。Raspberry PiなどにSSHで接続している場合は、接続先で `agy login --no-browser` を実行し、表示されたURLを手元のブラウザーで開き、認証コードを接続先の端末に入力します。xangiの認証状態の確認も `agy login --status` を優先し、旧版がコマンドまたはオプションを拒否した場合のみ `agy models` を使います。APIキー設定時は個人ログインを確認しません。
-
-ChatとMonitorの会話別コンテキスト表示では、statuslineの `current_usage` の入力・出力・キャッシュ分を合計し、モデル容量に対する割合を表示します。`Agy 50%` などの値はAgyが報告した使用率です。1.5.30以降は自動圧縮の上限が基準となるため、モデル容量に対する割合とは異なる場合があります。使用率しかないときはトークン数を逆算しません。個人ログインのAgy 1.5.31以降（1.x）では、通常会話の完了時に新しい計測値がなければ、バックグラウンドでACPの `/usage` から会話の使用量を取得します。履歴の再生やモデル呼び出しは行いません。未対応の場合や取得失敗時は既存の表示を維持します。APIキー利用時やシークレット会話ではこの補完を行いません。
-使用率だけを別のxangiに送る場合、旧版のMonitorではその会話のコンテキスト使用量が「未取得」と表示されます。
-
-Chatのバーは先頭の割合と同じ基準です。トークン数がある場合はモデル容量に対する割合、ない場合は[Agyの報告値](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.30)を示します。
-
-statuslineの`conversation_title`は、`conversation_id`が一致する最新のAntigravityセッションへ補助情報として保存し、Monitor詳細の「AI側の会話名」に表示します。xangiのタイトルは上書きしません。反映は利用量取得時に行い、既存のstatusline設定をそのまま使用できます。実行モデルの記録がないときは、statuslineの `model.display_name` と `model.id` を「Agyの報告モデル」として補足します。1.6.4以降はIDと表示名が異なる場合があります。Autoで実際に使われたモデルを保証するものではなく、実行履歴は上書きしません。
-
-Monitorは、Agy 1.5.22以降の `agy usage --output-format json` で会話を開始せずに利用量を取得します。旧版が `usage` サブコマンドを未対応として拒否した場合だけ、`agy --print /usage --output-format json` を使います。取得できなければstatuslineの保存値へフォールバックします。いずれも表示名ではなく枠IDで「Gemini共通枠」「Gemini 4 Argon」「Claude・GPT共通枠」を識別します。Agy 1.4.0の実出力で確認したArgonの `gemini-argon-wtu-weekly` は「専用枠」として週次使用率とリセット日時を表示し、5時間枠は補いません。公式説明ではProのArgonは別枠、Ultraでは大きなGemini枠に含まれます。プラン名から枠を推定せず、公式データに返った枠だけを表示します。未知の枠も消さずに残します。
-
-1.1.27で追加された一時的なモデル相談`/model <name> <prompt>`は、対話CLI向けです。1.1.27の実機では`agy -p '/model <name> <prompt>' --output-format json`が`/model takes no arguments`（終了コード2）となるため、xangiのヘッドレス経路では未対応です。`--disable-slash-commands`の既定動作は維持します。
-
-Antigravity CLI backend は Google Antigravity CLI の `agy` コマンドを使用します。インストールは `curl -fsSL https://antigravity.google/cli/install.sh | bash`、認証は `agy` の初回起動フローに従います。
-
-非対話実行は `agy --print-timeout <timeout> --output-format json -p ...` です。構造化出力はAgy CLI 1.1.8で正式化され、xangiは1.1.12の実出力でも検証しています。最終JSONの `status`、`response`、`conversation_id` を利用し、`conversation_id` を provider session として返します。`ANTIGRAVITY_PRINT_TIMEOUT` で Agy 自身の print mode タイムアウトを設定できます。未指定時は xangi の実行タイムアウトから最大30秒（全体の10%を上限）を差し引いた値（通常 `1770s`）を使用します。`AGENT_MODEL` が設定されていれば `--model`、provider session があれば `--conversation` を渡します。作業ディレクトリが設定されている場合は、子プロセスの cwd と同じ場所を `--add-dir .` で明示します。
-
-ストリーミングでは `--output-format stream-json` を使用します。`step_update.text_delta` を逐次表示し、`init` / `result` の `conversation_id` を provider session として保持します。tool の `ACTIVE` は進捗として通知します。tool 単体の `ERROR` は agent が回復できるため即座に会話全体を失敗させず、最終 `result` を待ちます。`tool_info.output` と `subagent_info` は互換性のため受理しますが、大容量または機密情報を含み得るtool出力をチャットへそのまま転送せず、子agentのconversation IDで親sessionを上書きしません。
-
-Agy CLI 1.1.2から1.1.7までの先行実装も従来どおり互換対象です。1.1.2が`stream-json`指定を無視してプレーンテキストを返した場合、その出力を最終応答として採用し、プロンプトを再実行しません。`--output-format`を明確に未対応と報告するさらに古いAgyは、旧プレーン出力モードへ一度だけフォールバックします。判定結果はrunner内でキャッシュします。timeout、認証、quota、無効なmodelなど通常の実行エラーでは再実行しません。
-
-Agy CLI 1.1.9以降はprint modeでもslash command・skillを展開します。xangiは各platformのcommand処理を正本にするため、`agy --help`を確認し、対応版には`--disable-slash-commands`を渡します。対応・未対応を確認できた結果はrunner内で保持します。help確認は5秒で打ち切り、timeout・起動失敗・異常終了時はフラグなしで今回の実行を続け、次回リクエストで再確認します。probe中にユーザーがStopした場合は今回の実行自体を中止し、実プロンプトを開始しません。実プロンプトをcapability確認のために再送することはありません。Agy側へ展開を委ねる場合は`ANTIGRAVITY_DISABLE_SLASH_COMMANDS=false`を設定します。
-
-help確認が5秒でtimeoutした場合はSIGTERMを送り、さらに1秒後にSIGKILLへ昇格します。親プロセスがタイムアウト前に終了し、子孫だけがパイプを保持している場合も、終了済みとして扱います。親プロセスの終了を確認できれば、子孫がstdout/stderrを保持していても読み取りを破棄して確認を終了します。SIGKILL後も1秒以内に終了を確認できなければ、重複起動を避けるため再確認・実プロンプトとも開始せずエラーにします。
-
-headless実行はMCP初期化完了後に`init`イベントを返します。`Streaming`ログの後、`init`前で長く待つ場合はAgyログとMCP serverの起動状態を確認してください。
-
-`ANTIGRAVITY_MODE=accept-edits|auto|plan` でAgyの実行モードを明示できます。未指定時はAgyの設定を引き継ぎます。設定はバックエンドによらず起動時に検証・正規化し、不正値は警告して未指定扱いにします。`XANGI_CONFIG_STRICT=true` なら起動時にエラーにします。既存のhelp確認で `--mode` の対応も調べ、一時的な失敗では同じリクエスト内でhelpだけを1回再確認します。各確認は5秒で打ち切り、終了しないhelpプロセスは停止してから再試行します。未対応が確定した場合、2回とも確認に失敗した場合、Stopされた場合は実プロンプトを開始しません。実プロンプトを再送することはありません。Agy 1.3.2以降の `--dangerously-skip-permissions` はツールの承認だけを省略し、計画を自動承認しません。無人実行で計画レビューを避けたい場合は `ANTIGRAVITY_MODE=accept-edits` を選びます。`auto` は追加承認が必要な場合があり、`plan` はArtifact Review設定に従います。`auto` のツール審査を利用する場合は `SKIP_PERMISSIONS=false` も設定してください。`true` では承認省略フラグを渡しますが、Agy 1.5.2以降の保護対象や管理者ポリシーの制約は残ります。
-
-Agy 1.4.3では、空のartifact情報によって通常ファイルの書き込み・編集が拒否される問題と、空ファイル作成の失敗が修正されています。旧版との互換性と他のartifact-pathエラーへの備えとして、xangiのworkspace書き込みガイダンスと一度だけのリカバリは維持します。
-
-インストール・認証済みのAgyでworkspace書き込みを実機検証する場合は、リポジトリ直下で次を実行します。通常のテストでは実行されません。テスト開始前にランナーと同じ実行ファイルの`--version`を確認し、1.4.3未満・確認失敗・未確認のバージョン表記では、AIを呼び出さず理由を表示して失敗します。この検証はAI利用枠を消費し、Agy側に会話が保存される場合があります。既存のAgy認証・プラグイン・MCP設定を利用するため、信頼できるテスト環境で実行してください。`accept-edits`とツール承認の省略を使い、一時ディレクトリ内で新規作成・編集・空ファイル作成をJSON／stream-jsonの2回で確認し、xangiの書き込みリカバリが発動していないことも確認します。削除するのはテスト用一時ディレクトリだけで、Agy側の会話履歴・ログなどは削除しません。`DATA_DIR`は継承値を使うstatusline helperの保存先を一時領域に向けますが、保存先が明示指定されたhelperやimport済みのxangiモジュールを隔離するものではありません。プラグインやMCPを無効化するサンドボックスでもありません。
-
-```bash
-agy --version
-XANGI_TEST_AGY_LIVE=true npx vitest run tests/antigravity-workspace.integration.test.ts
-```
-
-1.4.3実機の`agy --version`標準出力は`1.4.3`と末尾改行のみで、この出力をfixtureとして検証しています。実機テストは正式リリース版を対象とし、`1.5.0-beta`など新しい系列も含め、プレリリース版は意図的に受け付けません。
-
-Agy が成功終了しても stdout が空の場合、stderr に出力された timeout・quota・認証などの詳細をエラーとして表示します。
-
-Agy 1.2.6以降は、stderrに構造化された `AGY_ERROR: { ... }` を出力して終了コード3で終了する場合があります。stdoutに利用可能なエラーがないときは、検証済みの `short_error` を表示し、`status`、`code_kind`、`error_code`、`retryable`、`error_id` をAntigravity専用の入れ子diagnostic metadataとして保持します。stdoutに有用なエラーがあればそちらを優先します。不正なmarkerと旧版のplain stderrは従来のfallbackを維持します。
-
-スケジュール実行では `retryable: false` なら通信障害でも再試行しません。`true` または未指定の場合は従来の通信障害判定に従い、フラグだけで再送はしません。フラグの有無にかかわらず、ストリームでツール実行や回答本文を検出した後、workspace書き込みの復旧失敗時、タイムアウトや中断などの明示的な終了時は再送しません。Agy 1.6.4でプロキシへの接続が拒否された例では `finished_reason: "error"` が返るため、`retryable: true` でも再試行しません。
-
-`SKIP_PERMISSIONS=true` 既定時は、非対話運用で permission 待ちにならないよう `--dangerously-skip-permissions` を渡します。個人用・信頼済み workspace 前提の設定です。
+- 認証エラーが出たら、ログイン状態またはAPIキーを確認してください。安全フィルターで拒否された場合は依頼内容を見直してください。
+- 通常のファイルをAgyが内部の成果物と誤認すると、xangiは同じ会話でその書き込みだけを一度再試行します。停止フックが作動した場合や会話IDが異なる場合は再試行しません。
+- タイムアウト時は自動再送しません。再依頼の前に作業結果を確認してください。時間が足りない場合は `TIMEOUT_MS` と `ANTIGRAVITY_PRINT_TIMEOUT` を確認します。
 
 ### GitHub Copilot CLI（`AGENT_BACKEND=github-copilot` 時）
 
