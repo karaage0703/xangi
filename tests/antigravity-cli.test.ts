@@ -287,6 +287,95 @@ describe('AntigravityRunner', () => {
   const agyErrorLine = (overrides: Record<string, unknown> = {}) =>
     `AGY_ERROR: ${JSON.stringify({ ...agyError, ...overrides })}\n`;
 
+  describe.each(['run', 'stream'])('Agy headless failures (%s)', (mode) => {
+    const authRequired =
+      "Error: authentication required. Run 'agy login' or 'agy' to log in, then retry.\nerror: authentication failed or timed out";
+    it.each([
+      ['authentication failed or timed out', authRequired, 'agy login'],
+      ['authentication failed or timed out', authRequired, 'GEMINI_API_KEY'],
+      ['Error 400: API key not valid. Please pass a valid API key.', '', 'GEMINI_API_KEY'],
+      [
+        'Error 400: invalid argument',
+        'AGY_ERROR: {"short_error":"API_KEY_INVALID"}',
+        'GEMINI_API_KEY',
+      ],
+      ['authentication failed or timed out', '', 'authentication failed or timed out'],
+      [
+        'The response was blocked by content safety filters.',
+        'AGY_ERROR: {"short_error":"output retries exhausted","retryable":true}',
+        '安全フィルター',
+      ],
+    ])('reports headless failure %# without replay', async (detail, stderr, expected) => {
+      if (expected === 'GEMINI_API_KEY') process.env.GEMINI_API_KEY = 'agy-test-secret';
+      const runner = new AntigravityRunner({});
+      const observed = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+        (e) => e
+      );
+      const proc = await waitForProcess();
+      const result = {
+        conversation_id: '',
+        status: 'ERROR',
+        response: '',
+        error: detail,
+        num_turns: 0,
+        finished_reason: 'error',
+      };
+      proc.stdout.emit(
+        'data',
+        Buffer.from(JSON.stringify(mode === 'run' ? result : { event: 'result', result }) + '\n')
+      );
+      if (stderr) proc.stderr.emit('data', Buffer.from(stderr + '\n'));
+      proc.emit('close', 1);
+      const error = await observed;
+      expect(formatAgentErrorForUser(error)).toContain(expected);
+      if (expected !== 'agy login')
+        expect(formatAgentErrorForUser(error)).not.toContain('agy login');
+      expect(shouldRetryScheduledError(error)).toBe(false);
+      expect(await getProcesses()).toHaveLength(1);
+    });
+
+    it('waits for authentication diagnostics even without finished_reason', async () => {
+      const runner = new AntigravityRunner({});
+      const failure = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+        (e) => e
+      );
+      const proc = await waitForProcess();
+      const result = { status: 'ERROR', error: 'authentication failed or timed out' };
+      proc.stdout.emit(
+        'data',
+        Buffer.from(JSON.stringify(mode === 'run' ? result : { event: 'result', result }) + '\n')
+      );
+      proc.stderr.emit('data', Buffer.from(authRequired + '\n'));
+      proc.emit('close', 1);
+      const error = await failure;
+      expect(formatAgentErrorForUser(error)).toContain('agy login');
+      expect(shouldRetryScheduledError(error)).toBe(false);
+    });
+  });
+
+  it('preserves burst deltas across a split UTF-8 character and coalesced JSONL events', async () => {
+    const onText = vi.fn();
+    const observed = new AntigravityRunner({}).runStream('task', { onText });
+    const proc = await waitForProcess();
+    const chunks = ['日'.repeat(32768), '本', '語'];
+    const response = chunks.join('');
+    const events = chunks.map((text_delta) => ({
+      event: 'step_update',
+      step_update: { step_type: 'agent_response', text_delta },
+    }));
+    const data = Buffer.from(
+      [...events, { event: 'result', result: { status: 'SUCCESS', response } }]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n'
+    );
+    const split = data.indexOf('日') + 1;
+    proc.stdout.emit('data', data.subarray(0, split));
+    proc.stdout.emit('data', data.subarray(split));
+    expect(onText.mock.calls.map(([text]) => text)).toEqual(chunks);
+    proc.emit('close', 0);
+    await expect(observed).resolves.toMatchObject({ result: response });
+  });
+
   describe.each(['run', 'stream'])('Agy scheduler retries (%s)', (mode) => {
     it('does not replay an Agy 1.6.4 proxy refusal despite retryable=true', async () => {
       const runner = new AntigravityRunner({});
@@ -1375,7 +1464,7 @@ describe('AntigravityRunner', () => {
     await expect(promise).rejects.toThrow('unknown stream status: PENDING');
   });
 
-  it('continues a failed workspace write once in the same JSON conversation', async () => {
+  it.each(['write_to_file', 'write_file'])('recovers JSON %s once', async (tool) => {
     const { spawn } = await import('child_process');
     const { logPrompt, logResponse } = await import('../src/transcript-logger.js');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -1385,8 +1474,7 @@ describe('AntigravityRunner', () => {
       promptSource: 'schedule',
     });
     let mockProcess = await waitForProcess();
-    const artifactError =
-      'declaring permissions: cortex tool write_to_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /home/user/.gemini/antigravity-cli/brain/conv-write/';
+    const artifactError = `declaring permissions: cortex tool ${tool}: /workspace/memory.md is not a valid artifact path; artifacts must be in /home/user/.gemini/antigravity-cli/brain/conv-write/`;
 
     mockProcess.stdout.emit(
       'data',
@@ -1422,13 +1510,13 @@ describe('AntigravityRunner', () => {
     expect(logResponse).toHaveBeenCalledOnce();
   });
 
-  it('continues artifact-path ERROR JSON after a non-zero process exit', async () => {
+  it.each([undefined, 'error'])('recovers JSON write on exit 1 (%s)', async (reason) => {
     const { spawn } = await import('child_process');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const runner = new AntigravityRunner({});
     const promise = runner.run('write the daily memory');
     const artifactError =
-      'write_to_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-write/';
+      'write_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-write/';
 
     let mockProcess = await waitForProcess();
     mockProcess.stdout.emit(
@@ -1436,6 +1524,7 @@ describe('AntigravityRunner', () => {
       Buffer.from(
         JSON.stringify({
           status: 'ERROR',
+          finished_reason: reason,
           conversation_id: 'conv-write',
           error: artifactError,
         })
@@ -1743,6 +1832,104 @@ describe('AntigravityRunner', () => {
   });
 
   describe('structured finished_reason', () => {
+    describe.each(['run', 'stream'])('Agy diagnostics (%s)', (mode) => {
+      it.each([0, 1])('redacts the API key in workspace write errors (exit %i)', async (code) => {
+        const key = 'agy-test-secret';
+        process.env.GEMINI_API_KEY = key;
+        const runner = new AntigravityRunner({});
+        const failure = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+          (e) => e
+        );
+        const proc = await waitForProcess();
+        emitResult(proc, mode, {
+          status: 'ERROR',
+          finished_reason: 'error',
+          error: `write_file: /workspace/${key}.md is not a valid artifact path; artifacts must be in /brain/`,
+        });
+        proc.emit('close', code);
+        const error = await failure;
+        for (const message of [error.message, formatAgentErrorForUser(error)]) {
+          expect(message).not.toContain(key);
+          expect(message).toContain('/workspace/[REDACTED].md');
+        }
+      });
+
+      it.each([
+        ['connection refused', '', 'connection refused'],
+        ['The response was blocked by content safety filters.', '', '安全フィルター'],
+        ['', 'API key not valid', 'API key not valid'],
+      ])('ignores unrelated API key text for %s', async (detail, response, expected) => {
+        process.env.GEMINI_API_KEY = 'agy-test-secret';
+        const runner = new AntigravityRunner({});
+        const failure = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+          (e) => e
+        );
+        const proc = await waitForProcess();
+        emitResult(proc, mode, {
+          status: 'ERROR',
+          error: detail,
+          response,
+          finished_reason: 'error',
+        });
+        if (!response) proc.stderr.emit('data', Buffer.from('tool: API key not valid\n'));
+        proc.emit('close', 1);
+        const message = formatAgentErrorForUser(await failure);
+        expect(message).not.toContain('GEMINI_API_KEY');
+        expect(message).toContain(expected);
+      });
+
+      it('reports the failed write recovery instead of the internal artifact path', async () => {
+        const runner = new AntigravityRunner({});
+        const failure = (mode === 'run' ? runner.run('task') : runner.runStream('task', {})).catch(
+          (e) => e
+        );
+        for (const attempt of [1, 2]) {
+          const proc = await waitForProcess(attempt);
+          emitResult(proc, mode, {
+            status: 'ERROR',
+            finished_reason: 'error',
+            conversation_id: 'write',
+            error:
+              'write_file: /workspace/a.md is not a valid artifact path; artifacts must be in /brain/write/',
+          });
+          proc.emit('close', 1);
+        }
+        const error = await failure;
+        expect(formatAgentErrorForUser(error)).toContain('自動回復にも失敗');
+        expect(formatAgentErrorForUser(error)).not.toContain('/brain/');
+        expect(shouldRetryScheduledError(error)).toBe(false);
+        expect(await getProcesses()).toHaveLength(2);
+      });
+    });
+
+    it.each(
+      ['run', 'stream'].flatMap((mode) => [
+        { mode, id: 'existing', stderr: hookTermination.stderr },
+        { mode, id: 'other', stderr: '' },
+      ])
+    )(
+      'does not continue a blocked or mismatched write ($mode, $id)',
+      async ({ mode, id, stderr }) => {
+        const runner = new AntigravityRunner({});
+        const options = { sessionId: 'existing' };
+        const promise =
+          mode === 'run' ? runner.run('task', options) : runner.runStream('task', {}, options);
+        const rejected = expect(promise).rejects.toMatchObject({ retryable: false });
+        const proc = await waitForProcess();
+        emitResult(proc, mode, {
+          status: 'ERROR',
+          conversation_id: id,
+          finished_reason: 'error',
+          error:
+            'write_file: /workspace/a.md is not a valid artifact path; artifacts must be in /brain/existing/.',
+        });
+        if (stderr) proc.stderr.emit('data', Buffer.from(stderr));
+        proc.emit('close', 3);
+        await rejected;
+        expect(await getProcesses()).toHaveLength(1);
+      }
+    );
+
     it.each(
       ['run', 'stream'].flatMap((mode) => ['', 'error: '].map((prefix) => ({ mode, prefix })))
     )(
@@ -2830,7 +3017,7 @@ describe('AntigravityRunner', () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
-  it('continues a failed streamed workspace write in the same conversation', async () => {
+  it.each(['write_to_file', 'write_file'])('recovers streamed %s once', async (tool) => {
     const { spawn } = await import('child_process');
     const { logPrompt, logResponse } = await import('../src/transcript-logger.js');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -2849,8 +3036,7 @@ describe('AntigravityRunner', () => {
       },
       { appSessionId: 'app-session', promptSource: 'web-user' }
     );
-    const artifactError =
-      'declaring permissions: cortex tool write_to_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-stream-write/';
+    const artifactError = `declaring permissions: cortex tool ${tool}: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-stream-write/`;
 
     let mockProcess = await waitForProcess();
     mockProcess.stdout.emit(
@@ -2914,14 +3100,14 @@ describe('AntigravityRunner', () => {
     expect(logResponse).toHaveBeenCalledOnce();
   });
 
-  it('continues a streamed workspace write after a non-zero process exit', async () => {
+  it.each([undefined, 'error'])('recovers stream write on exit 1 (%s)', async (reason) => {
     const { spawn } = await import('child_process');
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const runner = new AntigravityRunner({});
     const onError = vi.fn();
     const promise = runner.runStream('write the daily memory', { onError });
     const artifactError =
-      'write_to_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-stream-write/';
+      'write_file: /workspace/memory.md is not a valid artifact path; artifacts must be in /brain/conv-stream-write/';
 
     let mockProcess = await waitForProcess();
     mockProcess.stdout.emit(
@@ -2937,6 +3123,7 @@ describe('AntigravityRunner', () => {
             conversation_id: 'conv-stream-write',
             status: 'ERROR',
             response: '',
+            finished_reason: reason,
             error: artifactError,
           },
         })}\n`

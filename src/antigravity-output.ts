@@ -153,7 +153,7 @@ export function reportsUnsupportedOutputFormat(detail: string): boolean {
 export function isAntigravityWorkspaceArtifactPathError(error: unknown): boolean {
   const detail = error instanceof Error ? error.message : String(error);
   return (
-    /write_to_file/i.test(detail) &&
+    /\bwrite_(?:to_)?file\b/i.test(detail) &&
     /is not a valid artifact path/i.test(detail) &&
     /artifacts must be in/i.test(detail)
   );

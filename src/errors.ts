@@ -59,6 +59,10 @@ export class AntigravityTurnError extends NonRetryableError {
   }
 }
 
+export class AntigravityWorkspaceWriteError extends AntigravityTurnError {
+  recoveryFailed = false;
+}
+
 /** Failed timeout turns retain their output, but must never be resumed automatically. */
 export class AntigravityTimeoutError extends AntigravityTurnError {
   readonly #partialResponse: string;
@@ -156,6 +160,9 @@ const CANCEL_MESSAGE = 'Request cancelled by user';
 export function classifyAgentError(error: unknown): AgentErrorKind {
   const msg = error instanceof Error ? error.message : String(error);
   if (error instanceof AntigravityTimeoutError) return 'antigravity-print-timeout';
+  if (error instanceof AntigravityWorkspaceWriteError && error.recoveryFailed) {
+    return 'antigravity-artifact-path';
+  }
   if (error instanceof AntigravityTurnError) {
     return error.finishedReason === 'interrupted'
       ? 'antigravity-interrupted'

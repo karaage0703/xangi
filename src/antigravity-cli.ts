@@ -24,6 +24,7 @@ import { clearManagedCliProcess, registerManagedCliProcess } from './cli-process
 import {
   AntigravityTimeoutError,
   AntigravityTurnError,
+  AntigravityWorkspaceWriteError,
   formatErrorDiagnostic,
   isNonRetryableError,
   isTransientNetworkError,
@@ -119,6 +120,14 @@ const CONVERSATION_RESTART_NOTICE = '以前の会話が見つからないため�
 
 class AntigravityMissingConversationError extends AntigravityTurnError {}
 
+function markWriteRecoveryFailure(error: unknown): void {
+  preventScheduledReplay(error);
+  if (error instanceof AntigravityWorkspaceWriteError) error.recoveryFailed = true;
+}
+
+const AUTH_FAILURE = 'authentication failed or timed out';
+const INVALID_API_KEY = /\b(?:API_KEY_INVALID|API key not valid)\b/i;
+
 function preTurnMissingConversation(
   response: AntigravityJsonResponse | null | undefined,
   cause: unknown
@@ -164,8 +173,8 @@ function withPrintTimeoutNotice(text: string, stderr: string, finishedReason?: u
     : text;
 }
 const WORKSPACE_WRITE_SYSTEM_GUIDANCE = `## Antigravity workspace file writes
-When calling write_to_file for a normal file in the current workspace, omit ArtifactMetadata entirely. ArtifactMetadata is reserved for Antigravity's internal artifact directory, not workspace files.`;
-const WORKSPACE_WRITE_RECOVERY_PROMPT = `The preceding write_to_file call failed because ArtifactMetadata was attached to a normal workspace path. Continue the same task from that failed write only. Retry that write without the ArtifactMetadata field and preserve the requested workspace path. Do not repeat completed tool calls or external side effects. Then finish the task normally.`;
+When writing a normal file in the current workspace, omit ArtifactMetadata entirely. ArtifactMetadata is reserved for Antigravity's internal artifact directory, not workspace files.`;
+const WORKSPACE_WRITE_RECOVERY_PROMPT = `The preceding file write failed because ArtifactMetadata was attached to a normal workspace path. Continue the same task from that failed write only. Retry that write without the ArtifactMetadata field and preserve the requested workspace path. Do not repeat completed tool calls or external side effects. Then finish the task normally.`;
 
 interface AntigravityOutputError extends Error {
   antigravityStdout?: string;
@@ -486,7 +495,7 @@ export class AntigravityRunner extends CliRunnerBase {
       const response = this.parseResponse(stdoutOnError);
       const terminated =
         preTurnMissingConversation(response, error) ??
-        this.finishedReasonError(response ?? {}, stderrDiagnostic, error);
+        this.finishedReasonError(response ?? {}, stderrDiagnostic, { cause: error, stderr });
       const outputError = (terminated ?? error) as AntigravityOutputError;
       outputError.antigravityStderr = stderr;
       if (outputError instanceof AntigravityTimeoutError) {
@@ -562,7 +571,7 @@ export class AntigravityRunner extends CliRunnerBase {
           { recordPrompt: false }
         );
       } catch (recoveryError) {
-        preventScheduledReplay(recoveryError);
+        markWriteRecoveryFailure(recoveryError);
         throw recoveryError;
       }
     }
@@ -688,7 +697,7 @@ export class AntigravityRunner extends CliRunnerBase {
             { recordPrompt: false }
           );
         } catch (recoveryError) {
-          preventScheduledReplay(recoveryError);
+          markWriteRecoveryFailure(recoveryError);
           return notifyFailure(recoveryError);
         }
       }
@@ -894,9 +903,10 @@ export class AntigravityRunner extends CliRunnerBase {
           if (result.status === 'ERROR') {
             sawErrorResult = true;
             errorDetail = this.extractErrorMessage(result);
-            // Wait for late AGY_ERROR hints only when retry/recovery is possible.
+            // Authentication diagnostics can arrive on stderr after the result.
             if (
               !errorDetail ||
+              errorDetail === AUTH_FAILURE ||
               isTransientNetworkError(errorDetail) ||
               isAntigravityWorkspaceArtifactPathError(errorDetail)
             )
@@ -954,7 +964,7 @@ export class AntigravityRunner extends CliRunnerBase {
           throw new Error('Antigravity CLI stream ended without a result event');
         }
         const terminated = finalResponse
-          ? this.finishedReasonError(finalResponse, stderrError)
+          ? this.finishedReasonError(finalResponse, stderrError, { stderr })
           : undefined;
         if (terminated) {
           throw stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
@@ -1013,12 +1023,11 @@ export class AntigravityRunner extends CliRunnerBase {
           (!backendReady && !sawStepUpdate
             ? preTurnMissingConversation(finalResponse, error)
             : undefined) ??
-          this.finishedReasonError(
-            finalResponse ?? { conversation_id: sessionId },
-            stderrError,
-            error,
-            fullText
-          );
+          this.finishedReasonError(finalResponse ?? { conversation_id: sessionId }, stderrError, {
+            cause: error,
+            streamedText: fullText,
+            stderr,
+          });
         if (terminated) {
           return stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
         }
@@ -1077,7 +1086,7 @@ export class AntigravityRunner extends CliRunnerBase {
       }
 
       this.outputCapability = 'json';
-      const terminated = this.finishedReasonError(response, stderrError);
+      const terminated = this.finishedReasonError(response, stderrError, { stderr });
       if (terminated) {
         throw stderrError ? this.attachDiagnostic(terminated, stderrError) : terminated;
       }
@@ -1248,6 +1257,11 @@ export class AntigravityRunner extends CliRunnerBase {
     error: unknown,
     options?: RunOptions
   ): string | undefined {
+    // Continue only the failed write, never replay the whole terminated turn.
+    if (error instanceof AntigravityWorkspaceWriteError) {
+      if (options?.sessionId && error.sessionId && options.sessionId !== error.sessionId) return;
+      return error.sessionId || options?.sessionId;
+    }
     if (isNonRetryableError(error)) return undefined;
     if (!isAntigravityWorkspaceArtifactPathError(error)) return undefined;
     if (error instanceof AntigravityConversationError && error.conversationId) {
@@ -1272,14 +1286,67 @@ export class AntigravityRunner extends CliRunnerBase {
   private finishedReasonError(
     response: AntigravityJsonResponse,
     stderrError?: AntigravityStderrError,
-    cause?: unknown,
-    streamedText = ''
+    {
+      cause,
+      streamedText = '',
+      stderr = '',
+    }: { cause?: unknown; streamedText?: string; stderr?: string } = {}
   ): AntigravityTurnError | undefined {
     const reason = hasFinishedReason(response.finished_reason)
       ? response.finished_reason
       : stderrError?.reason === 'print_timeout'
         ? 'print_timeout'
         : undefined;
+    if (response.status === 'ERROR' && (reason === 'error' || reason === undefined)) {
+      const detail = this.extractErrorMessage(response);
+      // Only trust explicit error fields, not model text or arbitrary tool stderr.
+      const providerError =
+        typeof response.error === 'string' ? response.error : response.error?.message;
+      if (
+        reason === 'error' &&
+        typeof providerError === 'string' &&
+        isAntigravityWorkspaceArtifactPathError(providerError) &&
+        !/AGY_HOOK_BLOCKED/i.test(providerError) &&
+        !/AGY_HOOK_BLOCKED/i.test(stderr) &&
+        !reportsUnsupportedOutputFormat(providerError) &&
+        stderrError?.reason !== 'print_timeout'
+      ) {
+        return new AntigravityWorkspaceWriteError(
+          'error',
+          redactGeminiApiKey(providerError, this.apiKey),
+          response.conversation_id,
+          {
+            cause,
+          }
+        );
+      }
+      // Agy's JSON alone cannot distinguish missing credentials from an auth timeout.
+      const invalidKey =
+        this.apiKey &&
+        ((typeof providerError === 'string' && INVALID_API_KEY.test(providerError)) ||
+          INVALID_API_KEY.test(stderrError?.short_error ?? ''));
+      if (
+        invalidKey ||
+        (providerError === AUTH_FAILURE && /^Error: authentication required\./im.test(stderr))
+      ) {
+        return new AntigravityTurnError(
+          'error',
+          this.apiKey
+            ? 'Gemini APIキーの認証に失敗しました。GEMINI_API_KEY の設定を確認してください。'
+            : 'Agyの認証が必要です。実行環境で agy login を実行するか、Gemini APIキーの設定を確認してください。',
+          response.conversation_id,
+          { cause }
+        );
+      }
+      if (detail === 'The response was blocked by content safety filters.') {
+        return new AntigravityTurnError(
+          'error',
+          '安全フィルターにより回答がブロックされました。依頼内容を見直してください。',
+          response.conversation_id,
+          { cause }
+        );
+      }
+    }
     if (!hasFinishedReason(reason) || (reason === 'print_timeout' && cause === undefined)) return;
     if (reason === 'print_timeout') {
       return new AntigravityTimeoutError(

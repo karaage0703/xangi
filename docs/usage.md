@@ -2071,6 +2071,8 @@ XANGI_TEST_AGY_LIVE=true npx vitest run tests/antigravity-workspace.integration.
 
 Agy が成功終了しても stdout が空の場合、stderr に出力された timeout・quota・認証などの詳細をエラーとして表示します。
 
+Agy 1.6.6以降の非対話実行で認証が必要と明示された場合、ログイン方式では実行ユーザーで `agy login` を実行し、APIキー方式では `GEMINI_API_KEY` を確認してください。認証のタイムアウトだけでは未認証と判断しません。Agy 1.6.7の安全フィルターによる応答拒否は日本語で通知し、自動再送しません。
+
 Agy 1.2.6以降は、stderrに構造化された `AGY_ERROR: { ... }` を出力して終了コード3で終了する場合があります。stdoutに利用可能なエラーがないときは、検証済みの `short_error` を表示し、`status`、`code_kind`、`error_code`、`retryable`、`error_id` をAntigravity専用の入れ子diagnostic metadataとして保持します。stdoutに有用なエラーがあればそちらを優先します。不正なmarkerと旧版のplain stderrは従来のfallbackを維持します。
 
 スケジュール実行では `retryable: false` なら通信障害でも再試行しません。`true` または未指定の場合は従来の通信障害判定に従い、フラグだけで再送はしません。フラグの有無にかかわらず、ストリームでツール実行や回答本文を検出した後、workspace書き込みの復旧失敗時、タイムアウトや中断などの明示的な終了時は再送しません。Agy 1.6.4でプロキシへの接続が拒否された例では `finished_reason: "error"` が返るため、`retryable: true` でも再試行しません。

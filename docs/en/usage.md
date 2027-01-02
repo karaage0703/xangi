@@ -2029,6 +2029,8 @@ On Agy 1.4.3, the observed `agy --version` stdout is just `1.4.3` followed by a 
 
 If agy exits successfully with empty stdout, xangi surfaces timeout, quota, authentication, or other details written to stderr as the error message.
 
+If Agy 1.6.6 or later explicitly reports that authentication is required in headless mode, run `agy login` as the account running xangi or check `GEMINI_API_KEY` in API key mode. An authentication timeout alone does not imply missing credentials. xangi reports Agy 1.6.7 content safety blocks in Japanese without automatically resending the request.
+
 Agy 1.2.6 and later may write a structured `AGY_ERROR: { ... }` line to stderr and exit with code 3. When stdout has no usable error, xangi uses the validated `short_error` and retains `status`, `code_kind`, `error_code`, `retryable`, and `error_id` as nested Antigravity diagnostic metadata. A useful stdout error still takes precedence. Malformed markers and older plain stderr keep the previous fallback behavior.
 
 For scheduled tasks, `retryable: false` prevents a network retry. A true or absent flag leaves the existing network checks in place; the flag alone never triggers a retry. Regardless of the flag, xangi does not replay a stream after observing a tool call or response text, retry failed workspace recovery, or retry explicitly terminated turns such as timeouts and interruptions. In the Agy 1.6.4 proxy connection refusal test, `finished_reason: "error"` prevents a retry even with `retryable: true`.
